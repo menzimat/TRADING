@@ -17,6 +17,7 @@ Non-responsibilities:
 from __future__ import annotations
 
 import logging
+import re
 import tkinter as tk
 from tkinter import ttk, messagebox
 
@@ -548,15 +549,42 @@ class TradingApplication:
         if not symbol or symbol == "-":
             return
 
+        if not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,9}", symbol):
+            self.status_bar.set_message(
+                "Invalid symbol. Use 1–10 letters, numbers, dots, or hyphens."
+            )
+            self.logger.warning("Rejected invalid manually entered symbol: %r", symbol)
+            return
+
         if self.quote_table.find_symbol(symbol):
             self.quote_table.select_symbol(symbol)
             return
 
         if self.on_add_symbol and not self.on_add_symbol(symbol):
+            self.status_bar.set_message(
+                f"Could not add {symbol}. Check its watchlist or connection, then retry."
+            )
+            self.logger.warning("Manual symbol add rejected for %s", symbol)
             return
 
         if self.quote_table.add_symbol(symbol):
             self.quote_table.select_symbol(symbol)
+            self.status_bar.set_message(f"Adding {symbol}…")
+        else:
+            self.status_bar.set_message(f"Could not create a table row for {symbol}.")
+            self.logger.error("Table rejected manual symbol row for %s", symbol)
+
+    def symbol_add_failed(self, symbol, error=None):
+        """Remove a placeholder whose market-data subscription failed."""
+
+        self.quote_table.remove_symbol(symbol)
+        if self.trade_instruction_panel.selected_symbol == symbol.upper():
+            self.trade_instruction_panel.set_symbol(None)
+        self.status_bar.set_message(
+            f"Could not subscribe to {symbol}; row removed. Correct the symbol or "
+            "check the connection, then enter it again to retry."
+        )
+        self.logger.error("Subscription failed for manually added symbol %s: %s", symbol, error)
 
     def _remove_symbol(self, symbol):
         """Remove a table symbol and its market-data subscription."""

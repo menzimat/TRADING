@@ -27,6 +27,7 @@ import math
 from dataclasses import replace
 from typing import Optional
 import logging
+import re
 
 from trading_app.bus import (
     CommandEvent,
@@ -186,20 +187,61 @@ class Runtime:
 
         symbol = symbol.strip().upper()
 
-        if (
-            not symbol
-            or symbol == "-"
-            or not self.running
-            or self.loop is None
-            or self.streamer.has_symbol(symbol)
+        if not symbol or symbol == "-" or not re.fullmatch(
+            r"[A-Z][A-Z0-9.-]{0,9}", symbol
         ):
+            logger.warning("Rejected invalid watchlist symbol: %r", symbol)
             return False
 
-        asyncio.run_coroutine_threadsafe(
-            self.streamer.add_symbol(symbol),
-            self.loop,
+        if not self.running or self.loop is None:
+            logger.warning("Cannot add %s: runtime is not running", symbol)
+            return False
+
+        # The GUI table may have lost a row while the streamer still owns a
+        # valid subscription. Rebuild the missing row instead of rejecting it.
+        if self.streamer.has_symbol(symbol):
+            logger.info("Symbol %s is already subscribed; restoring its table row", symbol)
+            try:
+                self.gui_queue.put_nowait(
+                    SystemEvent("SYMBOL_ADD_SUCCEEDED", {"symbol": symbol})
+                )
+            except queue.Full:
+                logger.debug("GUI queue full; symbol restore status was skipped for %s", symbol)
+            return True
+
+        future = asyncio.run_coroutine_threadsafe(
+            self._add_symbol_async(symbol), self.loop
+        )
+        future.add_done_callback(
+            lambda completed, requested=symbol:
+                self._symbol_add_finished(requested, completed)
         )
         return True
+
+    async def _add_symbol_async(self, symbol: str) -> bool:
+        return await self.streamer.add_symbol(symbol)
+
+    def _symbol_add_finished(self, symbol, future):
+        try:
+            added = future.result()
+            error = None if added else "Subscription was rejected"
+        except Exception as exc:
+            logger.exception("Unable to subscribe to manually added symbol %s", symbol)
+            added = False
+            error = str(exc)
+
+        if not added:
+            try:
+                self.gui_queue.put_nowait(
+                    SystemEvent("SYMBOL_ADD_FAILED", {"symbol": symbol, "error": error})
+                )
+            except queue.Full:
+                logger.error("GUI queue full; could not report failed symbol add for %s", symbol)
+        else:
+            try:
+                self.gui_queue.put_nowait(SystemEvent("SYMBOL_ADD_SUCCEEDED", {"symbol": symbol}))
+            except queue.Full:
+                logger.debug("GUI queue full; symbol add status was skipped for %s", symbol)
 
     def remove_symbol(self, symbol: str) -> bool:
         """Queue removal of a GUI symbol from the market-data watchlist."""
@@ -704,6 +746,18 @@ class Runtime:
         #
         logger.debug("_handle_gui_event: %s : %s", type(event), event)
         if isinstance(event, SystemEvent):
+            if event.name == "SYMBOL_ADD_FAILED":
+                payload = event.payload or {}
+                self.gui.symbol_add_failed(
+                    payload.get("symbol", ""), payload.get("error")
+                )
+                return
+            elif event.name == "SYMBOL_ADD_SUCCEEDED":
+                payload = event.payload or {}
+                self.gui.status_bar.set_message(
+                    f"{payload.get('symbol', 'Symbol')} added to the watchlist."
+                )
+                return
             if event.name == "ACCOUNTS_LOADED":
                 self.accounts = list(event.payload or [])
             
