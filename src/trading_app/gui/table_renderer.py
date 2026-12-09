@@ -346,7 +346,6 @@ class QuoteTable:
             tags=("neutral",),
         )
         self.symbol_rows[symbol] = iid
-        self._update_symbol_color(iid)
 
         return True
 

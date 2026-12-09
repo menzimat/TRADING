@@ -286,7 +286,13 @@ class SchwabStreamer:
         self.symbols.append(symbol)
 
         if self._subscriptions_ready:
-            await self._subscribe_symbols([symbol], add=True)
+            try:
+                await self._subscribe_symbols([symbol], add=True)
+            except Exception:
+                self.symbol_set.discard(symbol)
+                self.symbols = [item for item in self.symbols if item != symbol]
+                logger.exception("Unable to subscribe to symbol %s", symbol)
+                raise
 
         return True
 
