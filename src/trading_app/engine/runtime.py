@@ -35,8 +35,8 @@ from trading_app.bus import (
     SystemEvent,
 )
 
-from trading_app.models.order import Side
-from trading_app.trading_config import QuantityType
+from trading_app.models.order import OrderType, Side
+from trading_app.trading_config import PriceBasis, QuantityType
 from trading_app.scanner.scanner_engine import ScannerEngine
 from trading_app.services.price_calculator import PriceCalculator
 
@@ -591,12 +591,70 @@ class Runtime:
         PriceCalculator.apply(instruction)
 
     def resolve_instruction_quantity(self, instruction):
-        """Convert a percentage sell instruction into a fixed share quantity.
+        """Resolve risk or percentage quantities to fixed share counts.
 
         Positions remain broker-authoritative: the StateEngine receives their
         updates from Schwab account activity after executions, rather than
         changing the cached quantity when an order is merely accepted.
         """
+
+        if instruction.quantity_type in (
+            QuantityType.RISK,
+            QuantityType.DOLLARS,
+        ):
+            if instruction.side is not Side.BUY:
+                raise ValueError("Risk-dollar sizing is supported only for BUY orders.")
+
+            try:
+                risk_budget = float(instruction.quantity_value)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError("Risk budget must be a positive dollar amount.") from exc
+
+            if not math.isfinite(risk_budget) or risk_budget <= 0:
+                raise ValueError("Risk budget must be a positive dollar amount.")
+
+            # Calculate from the instruction's current quote basis and offset.
+            # For a market order, use a quote as a sizing estimate when the
+            # selected basis is MARKET; the order itself remains a market
+            # order, so this estimate cannot cap execution slippage.
+            calculated_price = PriceCalculator.calculate(instruction).order_price
+            if (
+                calculated_price is None
+                and instruction.order_type is OrderType.MARKET
+                and instruction.price_basis is PriceBasis.MARKET
+            ):
+                for quote_basis in (
+                    PriceBasis.ASK,
+                    PriceBasis.LAST,
+                    PriceBasis.BID,
+                ):
+                    candidate = PriceCalculator.calculate(
+                        replace(instruction, price_basis=quote_basis)
+                    ).order_price
+                    if candidate is not None and math.isfinite(candidate) and candidate > 0:
+                        calculated_price = candidate
+                        break
+
+            if (
+                calculated_price is None
+                or not math.isfinite(calculated_price)
+                or calculated_price <= 0
+            ):
+                raise ValueError(
+                    "A positive quote-based price is required to size a risk-dollar BUY."
+                )
+
+            quantity = math.floor(risk_budget / calculated_price)
+            if quantity <= 0:
+                raise ValueError(
+                    "Risk budget is too small to purchase one share at the calculated limit price."
+                )
+
+            return replace(
+                instruction,
+                quantity_type=QuantityType.FIXED,
+                quantity_value=quantity,
+            )
 
         if instruction.quantity_type is not QuantityType.PERCENT:
             return instruction
