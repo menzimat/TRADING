@@ -104,6 +104,5 @@ class PercentagePositionSizingTests(unittest.TestCase):
         self.assertEqual(calculation.offset_amount, -0.10)
         self.assertEqual(calculation.order_price, 24.90)
 
-
 if __name__ == "__main__":
     unittest.main()

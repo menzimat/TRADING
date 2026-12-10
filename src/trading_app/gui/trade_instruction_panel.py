@@ -194,20 +194,20 @@ class TradeInstructionPanel:
 
 
         self.base_price_var.set(
-            self._fmt(
+            self._fmt_price(
                 self.instruction.base_price
             )
         )
 
 
         self.order_price_var.set(
-            self._fmt(
+            self._fmt_price(
                 self.instruction.order_price
             )
         )
 
         self.stop_price_var.set(
-            self._fmt(self.instruction.stop_price)
+            self._fmt_price(self.instruction.stop_price)
         )
 
         self.trailing_price_var.set(
@@ -967,15 +967,15 @@ class TradeInstructionPanel:
         self.current_quote = quote
 
         self.bid_var.set(
-            self._fmt(bid)
+            self._fmt_price(bid)
         )
 
         self.ask_var.set(
-            self._fmt(ask)
+            self._fmt_price(ask)
         )
 
         self.last_var.set(
-            self._fmt(last)
+            self._fmt_price(last)
         )
 
 
@@ -992,13 +992,13 @@ class TradeInstructionPanel:
             )
 
             self.base_price_var.set(
-                self._fmt(
+                self._fmt_price(
                     self.instruction.base_price
                 )
             )
 
             self.order_price_var.set(
-                self._fmt(
+                self._fmt_price(
                     self.instruction.order_price
                 )
             )
@@ -1298,11 +1298,11 @@ class TradeInstructionPanel:
 
         self.review_var.set(i.review_before_send)
 
-        self.base_price_var.set(self._fmt(i.base_price))
+        self.base_price_var.set(self._fmt_price(i.base_price))
 
-        self.order_price_var.set(self._fmt(i.order_price))
+        self.order_price_var.set(self._fmt_price(i.order_price))
 
-        self.stop_price_var.set(self._fmt(i.stop_price))
+        self.stop_price_var.set(self._fmt_price(i.stop_price))
 
         self.trailing_price_var.set(self._format_trailing_price(i))
 
@@ -1401,8 +1401,8 @@ class TradeInstructionPanel:
             f"Side: {instruction.side.name}\n"
             f"Order Type: {instruction.order_type.name}\n"
             f"Quantity: {instruction.quantity}\n"
-            f"Price: {cls._fmt(instruction.order_price)}\n"
-            f"Stop Price: {cls._fmt(instruction.stop_price)}\n"
+            f"Price: {cls._fmt_price(instruction.order_price)}\n"
+            f"Stop Price: {cls._fmt_price(instruction.stop_price)}\n"
             f"Trailing Price: {cls._format_trailing_price(instruction)}\n"
             f"TIF: {instruction.tif.name}"
         )
@@ -1416,6 +1416,12 @@ class TradeInstructionPanel:
             return "-"
 
         return f"{value:.2f}"
+
+    @staticmethod
+    def _fmt_price(value):
+        if value is None:
+            return "-"
+        return f"{value:.4f}" if 0 < abs(value) < 1 else f"{value:.2f}"
 
     @classmethod
     def _format_trailing_price(cls, instruction):

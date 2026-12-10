@@ -58,6 +58,7 @@ DEFAULTS = {
 
 @dataclass(frozen=True)
 class MomentumSettings:
+    enabled: bool = True
     use_schwab_movers: bool = True
     movers_poll_interval: int = 6
     movers_frequency: int = 5
@@ -139,4 +140,4 @@ class AppConfig:
 
     def get_keepass_config_path(self):
         return Path( self.keepass_config ).resolve()
-    
+

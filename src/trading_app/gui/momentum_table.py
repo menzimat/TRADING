@@ -21,7 +21,7 @@ class MomentumTable:
         "bid",
         "ask",
         "volume",
-        "volume_pct",
+        "volume_change_60s",
         "price_pct",
         "momentum_score",
     )
@@ -29,7 +29,7 @@ class MomentumTable:
     SORT_OPTIONS = (
         "Momentum",
         "Price %",
-        "Average Volume",
+        "Shares Change (60s)",
         "Total Volume",
         "Last",
         "Symbol",
@@ -85,14 +85,22 @@ class MomentumTable:
             width = 75
         elif column == "volume":
             width = 110
-        elif column == "volume_pct":
-            width = 85
+        elif column == "volume_change_60s":
+            width = 115
         elif column == "price_pct":
             width = 85
         elif column == "momentum_score":
             width = 90
 
         return width
+
+    @staticmethod
+    def _format_price(value):
+        try:
+            price = float(value)
+        except (TypeError, ValueError):
+            return "-"
+        return f"{price:.4f}" if 0 < abs(price) < 1 else f"{price:.2f}"
 
     def refresh_all_rows(self):
         """
@@ -107,23 +115,23 @@ class MomentumTable:
         period_map = {
             5: {
                 "price_pct": "pct_5s",
-                "volume_rate": "avg_vol_30s",
+                "volume_rate": "volume_change_60s",
             },
             10: {
                 "price_pct": "pct_10s",
-                "volume_rate": "avg_vol_30s",
+                "volume_rate": "volume_change_60s",
             },
             30: {
                 "price_pct": "pct_30s",
-                "volume_rate": "avg_vol_30s",
+                "volume_rate": "volume_change_60s",
             },
             60: {
                 "price_pct": "pct_1m",
-                "volume_rate": "avg_vol_1m",
+                "volume_rate": "volume_change_60s",
             },
             300: {
                 "price_pct": "pct_5m",
-                "volume_rate": "avg_vol_5m",
+                "volume_rate": "volume_change_60s",
             },
         }
 
@@ -148,9 +156,9 @@ class MomentumTable:
 
             values = (
                 symbol,
-                f"{data.get('last', 0):.2f}",
-                f"{data.get('bid', 0):.2f}",
-                f"{data.get('ask', 0):.2f}",
+                self._format_price(data.get("last", 0)),
+                self._format_price(data.get("bid", 0)),
+                self._format_price(data.get("ask", 0)),
                 f"{data.get('volume', 0):,}",
                 f"{data.get(volume_key, 0):,.0f}",
                 f"{data.get(price_key, 0):.2f}%",
@@ -184,23 +192,23 @@ class MomentumTable:
         period_map = {
             5: {
                 "price_pct": "pct_5s",
-                "volume_rate": "avg_vol_30s",
+                "volume_rate": "volume_change_60s",
             },
             10: {
                 "price_pct": "pct_10s",
-                "volume_rate": "avg_vol_30s",
+                "volume_rate": "volume_change_60s",
             },
             30: {
                 "price_pct": "pct_30s",
-                "volume_rate": "avg_vol_30s",
+                "volume_rate": "volume_change_60s",
             },
             60: {
                 "price_pct": "pct_1m",
-                "volume_rate": "avg_vol_1m",
+                "volume_rate": "volume_change_60s",
             },
             300: {
                 "price_pct": "pct_5m",
-                "volume_rate": "avg_vol_5m",
+                "volume_rate": "volume_change_60s",
             },
         }
 
@@ -222,9 +230,9 @@ class MomentumTable:
 
             values = (
                 symbol,
-                f"{data.get('last', 0):.2f}",
-                f"{data.get('bid', 0):.2f}",
-                f"{data.get('ask', 0):.2f}",
+                self._format_price(data.get("last", 0)),
+                self._format_price(data.get("bid", 0)),
+                self._format_price(data.get("ask", 0)),
                 f"{data.get('volume', 0):,}",
 
                 #
@@ -362,7 +370,7 @@ class MomentumTable:
         self.sort_keys = {
             "Momentum": "momentum_score",
             "Price %": "price_pct",
-            "Average Volume": "volume_pct",
+            "Shares Change (60s)": "volume_change_60s",
             "Total Volume": "volume",
             "Last": "last",
         }
@@ -513,7 +521,7 @@ class MomentumTable:
             "bid": "Bid",
             "ask": "Ask",
             "volume": "Total Volume",
-            "volume_pct": "Avg Vol/sec",
+            "volume_change_60s": "Shares Δ (60s)",
             "price_pct": "Price %",
             "momentum_score": "Momentum",
         }
@@ -789,11 +797,11 @@ class MomentumTable:
         
             values = (
                 symbol,
-                f"{data['last']:.2f}",
-                f"{data['bid']:.2f}",
-                f"{data['ask']:.2f}",
+                self._format_price(data["last"]),
+                self._format_price(data["bid"]),
+                self._format_price(data["ask"]),
                 data["volume"],
-                f"{data['volume_pct']:.0f}",
+                f"{data['volume_change_60s']:,.0f}",
                 f"{data['price_pct']:.2f}%",
                 f"{data['momentum_score']:.2f}",
             )

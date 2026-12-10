@@ -26,6 +26,7 @@ from trading_app.models.order import (
 from trading_app.models.trade_instruction import (
     TradeInstruction,
 )
+from trading_app.services.price_calculator import PriceCalculator
 
 
 class OrderFactory:
@@ -83,7 +84,7 @@ class OrderFactory:
             #
 
             limit_price=(
-                instruction.manual_order_price
+                PriceCalculator.round_price(instruction.manual_order_price)
                 if instruction.order_type in (
                     OrderType.LIMIT,
                     OrderType.STOP_LIMIT,

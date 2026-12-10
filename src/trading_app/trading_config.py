@@ -16,7 +16,7 @@ cfg.defaults["tif"]
 
 from __future__ import annotations
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
 from pathlib import Path
 import yaml
 from trading_app.models.order import (
@@ -29,10 +29,11 @@ from trading_app.models.order import (
 from enum import Enum
 from copy import deepcopy
 
-from trading_app.services.trade_sound import (
-    ToneSettings,
-    TradeSoundSettings,
-)
+if TYPE_CHECKING:
+    from trading_app.services.trade_sound import (
+        ToneSettings,
+        TradeSoundSettings,
+    )
 
 # ---------------------------------------------------------
 # Trading configuration enums
@@ -359,6 +360,11 @@ class TradingConfig:
             cfg.get("hotkeys", {})
         )
         
+        from trading_app.services.trade_sound import (
+            ToneSettings,
+            TradeSoundSettings,
+        )
+
         sound_cfg = cfg.get("sounds", {})
 
         buy_cfg = sound_cfg.get("buy", {})

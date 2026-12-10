@@ -169,7 +169,7 @@ class StateEngine:
         event: MarketEvent,
     ):
 
-        logger.debug("STATE EVENT:%s : %s", event.event, event.payload)
+        logger.debug("Processing market event %s", event.event.name)
 
         if event.event == EventType.QUOTES:
             await self.update_quote(event.payload)
