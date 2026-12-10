@@ -213,8 +213,9 @@ class TradeInstruction:
                 f"{order_type} {tif}"
             )
 
+        price_format = ".4f" if 0 < abs(self.order_price) < 1 else ".2f"
         return (
             f"{side} {qty} {symbol} "
-            f"@ {self.order_price:.2f} "
+            f"@ {format(self.order_price, price_format)} "
             f"{order_type} {tif}"
         )

@@ -23,12 +23,17 @@ import asyncio
 import inspect
 import logging
 import json
+import math
 from pathlib import Path
 from contextlib import suppress
+from collections.abc import Mapping
+from typing import TYPE_CHECKING
 import httpx
 from trading_app.models.broker_account import BrokerAccount
 from schwab.streaming import StreamClient
 
+if TYPE_CHECKING:
+    from trading_app.services.trade_sound import TradeSoundService
 
 from trading_app.bus import (
     EventBus,
@@ -36,7 +41,6 @@ from trading_app.bus import (
     EventType,
     SystemEvent,
 )
-from trading_app.services.trade_sound import TradeSoundService
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +67,7 @@ class SchwabStreamer:
 
         self.running = False
         self._connected = False
+        self._quote_records_received = 0
 
         self.stream_client = None
 
@@ -91,61 +96,65 @@ class SchwabStreamer:
         self.movers_task = None
 
         momentum = getattr(self.state_engine.config, "momentum", None)
+        defaults = {
+            "enabled": True,
+            "use_schwab_movers": True,
+            "movers_poll_interval": 6,
+            "movers_frequency": 5,
+            "movers_direction": "up",
+            "max_movers": 10,
+            "merge_scanner_file": True,
+            "min_mover_price": 0.7,
+            "max_mover_price": 20.0,
+            "min_volume": 5_000_000,
+        }
+        if momentum is None:
+            configured_momentum = {}
+        elif isinstance(momentum, Mapping):
+            configured_momentum = dict(momentum)
+        elif hasattr(momentum, "__dict__"):
+            configured_momentum = vars(momentum)
+        else:
+            raise ValueError("Momentum configuration must be an object or mapping")
 
-#        if momentum:
-#           print(f"momentum: {momentum}")
+        unknown = set(configured_momentum) - set(defaults)
+        if unknown:
+            raise ValueError(
+                "Unknown momentum configuration keys: "
+                + ", ".join(sorted(unknown))
+            )
+        defaults.update(configured_momentum)
 
-        if momentum["enabled"]:
+        try:
+            self.momentum_enabled = bool(defaults["enabled"])
             self.use_schwab_movers = (
-                momentum["use_schwab_movers"]
-                if momentum
-                else False
+                self.momentum_enabled and bool(defaults["use_schwab_movers"])
             )
+            self.movers_poll_interval = float(defaults["movers_poll_interval"])
+            self.movers_frequency = int(defaults["movers_frequency"])
+            self.max_movers = int(defaults["max_movers"])
+            self.merge_scanner_file = bool(defaults["merge_scanner_file"])
+            self.min_mover_price = float(defaults["min_mover_price"])
+            max_price = defaults["max_mover_price"]
+            self.max_mover_price = None if max_price is None else float(max_price)
+            self.min_volume = int(defaults["min_volume"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid momentum configuration: {exc}") from exc
 
-            self.movers_poll_interval = (
-                momentum["movers_poll_interval"]
-                if momentum
-                else 6
+        if (
+            not math.isfinite(self.movers_poll_interval)
+            or self.movers_poll_interval <= 0
+            or self.max_movers < 0
+            or self.min_volume < 0
+            or not math.isfinite(self.min_mover_price)
+            or (
+                self.max_mover_price is not None
+                and not math.isfinite(self.max_mover_price)
             )
+        ):
+            raise ValueError("Momentum configuration values are out of range")
 
-            self.movers_frequency = (
-                momentum["movers_frequency"]
-                if momentum
-                else 5
-            )
-
-            self.max_movers = (
-                momentum["max_movers"]
-                if momentum
-                else 10
-            )
-
-            self.merge_scanner_file = (
-                momentum["merge_scanner_file"]
-                if momentum
-                else True
-            )
-
-            self.min_mover_price = (
-                momentum["min_mover_price"]
-                if momentum
-                else 0.7
-            )
-
-            self.max_mover_price = (
-                momentum["max_mover_price"]
-                if momentum
-                else 20.0
-            )
-
-            self.min_volume = (
-                momentum["min_volume"]
-                if momentum
-                else 5000000
-            )
-
-
-            self.base_scanner_symbols = set(self.scanner_symbols)
+        self.base_scanner_symbols = set(self.scanner_symbols)
 
 
     # ======================================================
@@ -414,8 +423,7 @@ class SchwabStreamer:
 
         symbols = []
 
-        logger.debug("MOVERS PAYLOAD TYPE: %s", type(payload))
-        logger.debug("MOVERS PAYLOAD: %s", json.dumps(payload, indent=2))
+        logger.debug("Received Schwab movers payload type %s", type(payload).__name__)
 
         if isinstance(payload, list):
             movers = payload
@@ -434,9 +442,18 @@ class SchwabStreamer:
         for item in movers:
             symbol = item.get("symbol")
             if symbol:
-                price = item.get("lastPrice")
+                try:
+                    price = float(item.get("lastPrice"))
+                    raw_volume = item.get("totalVolume", item.get("volume"))
+                    volume = float(raw_volume)
+                except (TypeError, ValueError, OverflowError):
+                    continue
 
-                if price is None:
+                if (
+                    not math.isfinite(price)
+                    or not math.isfinite(volume)
+                    or volume < self.min_volume
+                ):
                     continue
 
                 if price < self.min_mover_price:
@@ -465,9 +482,10 @@ class SchwabStreamer:
         current = set(self.scanner_symbols)
 
         for symbol in desired - current:
-            await self.add_scanner_symbol(symbol)
+            added = await self.add_scanner_symbol(symbol)
             self.state_engine.scanner_state.add_watch_symbol(symbol)
-            self.trade_sound.play_scanner_ticker_added()
+            if added and self.trade_sound is not None:
+                self.trade_sound.play_scanner_ticker_added()
 
         #
         # Do NOT remove symbols for now. Let the list grow.
@@ -584,8 +602,8 @@ class SchwabStreamer:
         self.account_hash = account_hash
         self.account_hashes = [acct["hashValue"] for acct in account_data]
 
-        logger.debug(f"Using account hash {account_hash}")
-        logger.debug(f"ACCOUNT DATA:", account_data)
+        logger.debug("Using account hash %s", account_hash)
+        logger.debug("Loaded %d Schwab accounts", len(account_data))
 
         self.stream_client = StreamClient(self.client, account_id=account_hash,)
 
@@ -594,8 +612,8 @@ class SchwabStreamer:
 
         try:
             await self.stream_client.login()
-        except Exception as e:
-            logger.exception(f"LOGIN Exception:", e)
+        except Exception:
+            logger.exception("Schwab streaming login failed")
             raise
         
         await self.stream_client.account_activity_sub()
@@ -619,7 +637,7 @@ class SchwabStreamer:
                     self.movers_task = asyncio.create_task(self.movers_poll_loop())
 
         try:
-            logger.debug("Publishing ACCOUNTS_LOADED:", broker_accounts)
+            logger.debug("Publishing ACCOUNTS_LOADED for %d accounts", len(broker_accounts))
             await self.bus.publish_system(
                 SystemEvent(
                     name="ACCOUNTS_LOADED",
@@ -645,13 +663,18 @@ class SchwabStreamer:
         self,
         message,
     ):
-        logger.debug(message)
-        for record in message["content"]:
+        records = message.get("content", []) if isinstance(message, dict) else []
+        self._quote_records_received += len(records)
+        if self._quote_records_received and self._quote_records_received % 1000 < len(records):
+            logger.debug(
+                "Processed %d Schwab quote records",
+                self._quote_records_received,
+            )
+        for record in records:
             quote = self.parse_quote(record)
             if quote is None:
                 continue
 
-            logger.debug("STREAMER:", quote)
             await self.bus.publish_market(
                 MarketEvent(
                     event=EventType.QUOTES,
@@ -673,10 +696,6 @@ class SchwabStreamer:
         """
 
 
-        logger.info(
-            "ACCOUNT ACTIVITY RECEIVED: %r",
-            message,
-        )
         payload = (
             message.get("content")
             if isinstance(message, dict)
@@ -685,6 +704,8 @@ class SchwabStreamer:
 
         if not payload:
             return
+
+        logger.debug("Received account activity with %d records", len(payload))
 
         self._process_trade_fill_sounds(payload)
 
@@ -1176,11 +1197,6 @@ class SchwabStreamer:
             else:
                 response = self.client.get_account(account_hash, fields=fields)
 
-            logger.debug(
-                "ACCOUNT RESPONSE\n%s",
-                json.dumps(response, indent=2, default=str),
-            )
-
             if inspect.isawaitable(response):
                 response = await response
 
@@ -1191,10 +1207,6 @@ class SchwabStreamer:
                 list(account_payload.keys()) if isinstance(account_payload, dict) else type(account_payload),
             )
 
-            logger.debug(
-                "ACCOUNT PAYLOAD\n%s",
-                json.dumps(account_payload, indent=2, default=str),
-            )
             positions = self._extract_positions(account_payload)
             logger.debug("Extracted %d raw positions",len(positions),)
 

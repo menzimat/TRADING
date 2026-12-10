@@ -23,8 +23,22 @@ import math
 import threading
 from typing import Any
 
-import numpy as np
-import sounddevice as sd
+np = None
+sd = None
+
+
+def _load_numpy():
+    global np
+    if np is None:
+        import numpy as numpy_module
+        np = numpy_module
+
+
+def _load_sounddevice():
+    global sd
+    if sd is None:
+        import sounddevice as sounddevice_module
+        sd = sounddevice_module
 
 
 logger = logging.getLogger(__name__)
@@ -82,6 +96,7 @@ class TradeSoundService:
     """
 
     def __init__(self, settings: TradeSoundSettings | None = None):
+        _load_numpy()
         self.settings = settings or TradeSoundSettings()
 
         self._lock = threading.Lock()
@@ -114,6 +129,7 @@ class TradeSoundService:
         """Generate sounds and open the persistent audio stream."""
 
         try:
+            _load_sounddevice()
             self._buy_samples = self._generate_tone(
                 self.settings.buy
             )

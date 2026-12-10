@@ -182,14 +182,15 @@ class ScannerState:
                 #
                 # default GUI period initially 60 seconds
                 #
-                "volume_pct": (
-                    state.volume_change_from(60)
-                    / state.total_volume * 100
-                    if state.total_volume
-                    else 0.0
-                ),
+                "volume_change_60s": state.volume_change_from(60),
 
                 "price_pct": state.pct_1m,
+                "pct_5s": state.pct_5s,
+                "pct_10s": state.pct_10s,
+                "pct_30s": state.pct_30s,
+                "pct_1m": state.pct_1m,
+                "pct_5m": state.pct_5m,
+                "pct_15m": state.pct_15m,
 
                 #
                 # useful later
@@ -217,8 +218,14 @@ class ScannerState:
                 "bid": state.bid,
                 "ask": state.ask,
                 "volume": state.total_volume,
-                "volume_pct": state.volume_change_from(60),
+                "volume_change_60s": state.volume_change_from(60),
                 "price_pct": state.pct_1m,
+                "pct_5s": state.pct_5s,
+                "pct_10s": state.pct_10s,
+                "pct_30s": state.pct_30s,
+                "pct_1m": state.pct_1m,
+                "pct_5m": state.pct_5m,
+                "pct_15m": state.pct_15m,
                 "momentum_score": state.momentum_score,
             }
 
@@ -245,4 +252,4 @@ class ScannerState:
     def __len__(self):
 
         return len(self.symbols)
-    
+

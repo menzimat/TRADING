@@ -19,6 +19,7 @@ Non-responsibilities:
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional
 
 from trading_app.models.trade_instruction import (
@@ -92,7 +93,7 @@ class PriceCalculator:
             instruction.order_type in (OrderType.LIMIT, OrderType.STOP_LIMIT)
             and instruction.manual_order_price is not None
         ):
-            order_price = round(instruction.manual_order_price, 2)
+            order_price = cls.round_price(instruction.manual_order_price)
         elif base is None:
             order_price = None
         else:
@@ -102,7 +103,7 @@ class PriceCalculator:
             if instruction.side is Side.SELL:
                 offset = -offset
             execution_offset = offset
-            order_price = round(base + offset, 2)
+            order_price = cls.round_price(base + offset)
 
         if not instruction.requires_stop_price:
             return PriceCalculation(
@@ -127,7 +128,7 @@ class PriceCalculator:
             )
             if instruction.side is Side.SELL:
                 stop_offset = -stop_offset
-            stop_price = round(stop_base + stop_offset, 2)
+            stop_price = cls.round_price(stop_base + stop_offset)
 
         return PriceCalculation(
             base,
@@ -198,13 +199,7 @@ class PriceCalculator:
                 )
 
             case OffsetUnits.TICKS:
-                #
-                # TODO:
-                #
-                # Replace with the instrument's
-                # actual minimum tick size.
-                #
-                tick_size = 0.01
+                tick_size = 0.0001 if abs(base_price) < 1 else 0.01
 
                 return (
                     offset_value
@@ -213,8 +208,15 @@ class PriceCalculator:
 
         raise ValueError(
             f"Unsupported offset units: "
-            f"{instruction.offset_units}"
+            f"{offset_units}"
         )
+
+    @staticmethod
+    def round_price(price: float) -> float:
+        """Round to four decimals below $1 and cents at $1 or above."""
+        value = Decimal(str(price))
+        quantum = Decimal("0.0001") if abs(value) < 1 else Decimal("0.01")
+        return float(value.quantize(quantum, rounding=ROUND_HALF_UP))
 
     #
     # ---------------------------------------------------------

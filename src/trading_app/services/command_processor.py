@@ -450,15 +450,22 @@ class CommandProcessor:
             if inspect.isawaitable(response):
                 response = await response
 
+            status_code = getattr(response, "status_code", None)
+            if isinstance(status_code, int) and status_code >= 400:
+                body = getattr(response, "text", "")
+                detail = f": {body}" if body else ""
+                raise RuntimeError(
+                    f"Schwab rejected the order (HTTP {status_code}){detail}"
+                )
+
+            raise_for_status = getattr(response, "raise_for_status", None)
+            if callable(raise_for_status):
+                raise_for_status()
+
             diagnostics = self._extract_response_diagnostics(response)
-            logger.error(
+            logger.debug(
                 "Schwab order response diagnostics: %s",
                 pprint.pformat(diagnostics),
-            )
-            print(
-                "SCHWAB ORDER RESPONSE DIAGNOSTICS",
-                pprint.pformat(diagnostics),
-                flush=True,
             )
             return response
         except TypeError as exc:

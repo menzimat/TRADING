@@ -138,6 +138,12 @@ class EventBus:
 
         self.system_subscribers = []
 
+        # Queue overload diagnostics.  When a market queue fills, quote
+        # updates are coalesced by symbol where possible; these counters make
+        # any unavoidable loss visible to the runtime and logs.
+        self.market_quotes_coalesced = 0
+        self.market_quotes_dropped = 0
+
 
 
     # ======================================================
@@ -203,10 +209,66 @@ class EventBus:
         self,
         event: MarketEvent,
     ):
-        logger.debug("STATE:", event.payload)
+        logger.debug("Publishing market event %s", event.event)
         for queue in list(self.market_subscribers):
-            if not queue.full():
-                await queue.put(event)
+            try:
+                queue.put_nowait(event)
+                continue
+            except asyncio.QueueFull:
+                pass
+
+            if event.event is not EventType.QUOTES:
+                self.market_quotes_dropped += 1
+                if self.market_quotes_dropped == 1 or self.market_quotes_dropped % 100 == 0:
+                    logger.warning(
+                        "Market subscriber queue full; dropped %s events "
+                        "(total dropped=%d)",
+                        event.event.name,
+                        self.market_quotes_dropped,
+                    )
+                continue
+
+            symbol = (event.payload or {}).get("symbol")
+            queued = []
+            replaced = False
+            while True:
+                try:
+                    old_event = queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+                old_symbol = (
+                    (old_event.payload or {}).get("symbol")
+                    if old_event.event is EventType.QUOTES
+                    else None
+                )
+                if not replaced and symbol and old_symbol == symbol:
+                    queued.append(event)
+                    replaced = True
+                else:
+                    queued.append(old_event)
+
+            for queued_event in queued:
+                queue.put_nowait(queued_event)
+
+            if replaced:
+                self.market_quotes_coalesced += 1
+            else:
+                self.market_quotes_dropped += 1
+                if self.market_quotes_dropped == 1 or self.market_quotes_dropped % 100 == 0:
+                    logger.warning(
+                        "Market subscriber queue full; dropped quote for %s "
+                        "(coalesced=%d, dropped=%d)",
+                        symbol or "<unknown>",
+                        self.market_quotes_coalesced,
+                        self.market_quotes_dropped,
+                    )
+
+    @property
+    def market_queue_stats(self):
+        return {
+            "quotes_coalesced": self.market_quotes_coalesced,
+            "events_dropped": self.market_quotes_dropped,
+        }
 
 
     # ======================================================

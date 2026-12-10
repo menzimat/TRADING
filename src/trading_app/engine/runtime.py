@@ -35,8 +35,8 @@ from trading_app.bus import (
     SystemEvent,
 )
 
-from trading_app.models.order import Side
-from trading_app.trading_config import QuantityType
+from trading_app.models.order import OrderType, Side
+from trading_app.trading_config import PriceBasis, QuantityType
 from trading_app.scanner.scanner_engine import ScannerEngine
 from trading_app.services.price_calculator import PriceCalculator
 
@@ -107,6 +107,8 @@ class Runtime:
         #
 
         self.gui_queue = queue.Queue(maxsize=5000)
+        self.gui_critical_queue = queue.Queue(maxsize=500)
+        self.gui_events_per_poll = 250
 
         # The quote table deliberately uses the normal GUI polling cadence.
         # When enabled, this one-slot queue gives the Trade Instruction panel
@@ -127,6 +129,21 @@ class Runtime:
         self.selected_account_hash = None
 
         self.scanner_engine = ScannerEngine( self.bus, self.scanner_state,)
+
+    def _enqueue_gui_event(self, event):
+        """Keep status and order events ahead of high-rate display updates."""
+        critical_names = {
+            "ORDER_SUBMITTED", "ORDER_ACCEPTED", "ORDER_REJECTED",
+            "CONNECTED", "DISCONNECTED", "STREAM_ERROR",
+            "ACCOUNTS_LOADED", "POSITIONS_UPDATED", "SYMBOL_ADD_FAILED",
+            "SYMBOL_ADD_SUCCEEDED", "SYMBOLS_RELOADED",
+        }
+        critical = (
+            isinstance(event, SystemEvent)
+            and event.name in critical_names
+        )
+        target = self.gui_critical_queue if critical else self.gui_queue
+        target.put_nowait(event)
 
     def set_simulation_mode(self, enabled):
         self.simulation_mode = enabled
@@ -202,7 +219,7 @@ class Runtime:
         if self.streamer.has_symbol(symbol):
             logger.info("Symbol %s is already subscribed; restoring its table row", symbol)
             try:
-                self.gui_queue.put_nowait(
+                self._enqueue_gui_event(
                     SystemEvent("SYMBOL_ADD_SUCCEEDED", {"symbol": symbol})
                 )
             except queue.Full:
@@ -232,14 +249,14 @@ class Runtime:
 
         if not added:
             try:
-                self.gui_queue.put_nowait(
+                self._enqueue_gui_event(
                     SystemEvent("SYMBOL_ADD_FAILED", {"symbol": symbol, "error": error})
                 )
             except queue.Full:
                 logger.error("GUI queue full; could not report failed symbol add for %s", symbol)
         else:
             try:
-                self.gui_queue.put_nowait(SystemEvent("SYMBOL_ADD_SUCCEEDED", {"symbol": symbol}))
+                self._enqueue_gui_event(SystemEvent("SYMBOL_ADD_SUCCEEDED", {"symbol": symbol}))
             except queue.Full:
                 logger.debug("GUI queue full; symbol add status was skipped for %s", symbol)
 
@@ -328,7 +345,7 @@ class Runtime:
                 return
 
             try:
-                self.gui_queue.put_nowait(
+                self._enqueue_gui_event(
                     SystemEvent(
                         name="SYMBOLS_RELOADED",
                         payload={
@@ -367,7 +384,11 @@ class Runtime:
         if cfg.defaults.account in acct_list:
             for acct in accounts:
                 if acct.account_number == acct_list[cfg.defaults.account]:
-                    logger.debug(f"Setting Default Account to: %s : %s", cfg.defaults.account, acct_list[cfg.defaults.account])
+                    logger.debug(
+                        "Setting default account to %s (%s)",
+                        cfg.defaults.account,
+                        acct_list[cfg.defaults.account],
+                    )
                     self.set_selected_account(acct.account_hash)
                     self.gui.set_accounts(self.accounts, acct.account_number)
                     break
@@ -570,12 +591,70 @@ class Runtime:
         PriceCalculator.apply(instruction)
 
     def resolve_instruction_quantity(self, instruction):
-        """Convert a percentage sell instruction into a fixed share quantity.
+        """Resolve risk or percentage quantities to fixed share counts.
 
         Positions remain broker-authoritative: the StateEngine receives their
         updates from Schwab account activity after executions, rather than
         changing the cached quantity when an order is merely accepted.
         """
+
+        if instruction.quantity_type in (
+            QuantityType.RISK,
+            QuantityType.DOLLARS,
+        ):
+            if instruction.side is not Side.BUY:
+                raise ValueError("Risk-dollar sizing is supported only for BUY orders.")
+
+            try:
+                risk_budget = float(instruction.quantity_value)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError("Risk budget must be a positive dollar amount.") from exc
+
+            if not math.isfinite(risk_budget) or risk_budget <= 0:
+                raise ValueError("Risk budget must be a positive dollar amount.")
+
+            # Calculate from the instruction's current quote basis and offset.
+            # For a market order, use a quote as a sizing estimate when the
+            # selected basis is MARKET; the order itself remains a market
+            # order, so this estimate cannot cap execution slippage.
+            calculated_price = PriceCalculator.calculate(instruction).order_price
+            if (
+                calculated_price is None
+                and instruction.order_type is OrderType.MARKET
+                and instruction.price_basis is PriceBasis.MARKET
+            ):
+                for quote_basis in (
+                    PriceBasis.ASK,
+                    PriceBasis.LAST,
+                    PriceBasis.BID,
+                ):
+                    candidate = PriceCalculator.calculate(
+                        replace(instruction, price_basis=quote_basis)
+                    ).order_price
+                    if candidate is not None and math.isfinite(candidate) and candidate > 0:
+                        calculated_price = candidate
+                        break
+
+            if (
+                calculated_price is None
+                or not math.isfinite(calculated_price)
+                or calculated_price <= 0
+            ):
+                raise ValueError(
+                    "A positive quote-based price is required to size a risk-dollar BUY."
+                )
+
+            quantity = math.floor(risk_budget / calculated_price)
+            if quantity <= 0:
+                raise ValueError(
+                    "Risk budget is too small to purchase one share at the calculated limit price."
+                )
+
+            return replace(
+                instruction,
+                quantity_type=QuantityType.FIXED,
+                quantity_value=quantity,
+            )
 
         if instruction.quantity_type is not QuantityType.PERCENT:
             return instruction
@@ -651,7 +730,7 @@ class Runtime:
 
             try:
 
-                self.gui_queue.put_nowait(event)
+                self._enqueue_gui_event(event)
 
             except queue.Full:
 
@@ -680,7 +759,7 @@ class Runtime:
                 ):
                     self._queue_realtime_quote(event.payload)
 
-                self.gui_queue.put_nowait(event)
+                self._enqueue_gui_event(event)
 
             except queue.Full:
                 logger.debug("GUI queue full, dropping system event: %s", event.name, )
@@ -696,16 +775,25 @@ class Runtime:
             return
 
         logger.debug(
-            "GUI queue size = %d",
+            "GUI queues: critical=%d normal=%d",
+            self.gui_critical_queue.qsize(),
             self.gui_queue.qsize(),
         )
 
-        while True:
+        processed = 0
+        while processed < self.gui_events_per_poll:
             try:
-                event = (self.gui_queue.get_nowait())
-                self._handle_gui_event(event)
+                event = self.gui_critical_queue.get_nowait()
             except queue.Empty:
-                break
+                try:
+                    event = self.gui_queue.get_nowait()
+                except queue.Empty:
+                    break
+            try:
+                self._handle_gui_event(event)
+            except Exception:
+                logger.exception("Unable to apply GUI event %r", event)
+            processed += 1
 
         if self.running:
             self.gui.root.after(50, self._poll_gui_queue,)
@@ -744,7 +832,10 @@ class Runtime:
         #
         # Quote updates
         #
-        logger.debug("_handle_gui_event: %s : %s", type(event), event)
+        logger.debug(
+            "Applying GUI event %s",
+            event.name if isinstance(event, SystemEvent) else type(event).__name__,
+        )
         if isinstance(event, SystemEvent):
             if event.name == "SYMBOL_ADD_FAILED":
                 payload = event.payload or {}

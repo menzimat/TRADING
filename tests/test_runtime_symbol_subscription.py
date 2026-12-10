@@ -51,11 +51,14 @@ class RuntimeSymbolSubscriptionTests(unittest.TestCase):
         with patch(
             "trading_app.engine.runtime.asyncio.run_coroutine_threadsafe"
         ) as schedule:
-            self.assertFalse(runtime.add_symbol("aapl"))
+            self.assertTrue(runtime.add_symbol("aapl"))
             self.assertFalse(runtime.add_symbol("   "))
             self.assertFalse(runtime.add_symbol("-"))
 
         schedule.assert_not_called()
+        restored = runtime.gui_critical_queue.get_nowait()
+        self.assertEqual(restored.name, "SYMBOL_ADD_SUCCEEDED")
+        self.assertEqual(restored.payload["symbol"], "AAPL")
 
 
 class DummyStreamClient:

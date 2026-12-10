@@ -169,6 +169,8 @@ hotkeys:
 
   ctrl+b: buy_limit
 
+  ctrl+m: buy_max
+
   ctrl+s: sell_limit
 
   ctrl+z: sell_limit_all
@@ -244,6 +246,19 @@ sounds:
 # ------------------------------------------------------------
 
 templates:
+
+  buy_max:
+    template_name: "buy_max"
+    template_display_name: "Buy MAX Limit"
+    side: BUY
+    order_type: LIMIT
+    quantity:
+      type: risk
+      value: 2000
+    price:
+      basis: bid
+      offset: default
+    tif: DAY
 
   buy_limit:
 

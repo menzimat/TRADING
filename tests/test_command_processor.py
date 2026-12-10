@@ -103,6 +103,38 @@ class CommandProcessorTests(unittest.TestCase):
 
         self.assertEqual(client.last_account_hash, "request-account-hash")
 
+    def test_http_error_response_publishes_rejection_not_acceptance(self):
+        bus = DummyBus()
+        client = DummyClient()
+
+        async def rejected_order(account_hash, payload):
+            return DummyResponse(
+                status_code=403,
+                body='{"error":"order rejected"}',
+            )
+
+        client.place_order = rejected_order
+        processor = self.make_processor(
+            client=client,
+            bus=bus,
+            state_engine=DummyStateEngine(),
+            account_provider=lambda: "acct-1",
+        )
+        request = OrderRequest(
+            symbol="AAPL",
+            quantity=1,
+            side=Side.BUY,
+            order_type=OrderType.MARKET,
+        )
+
+        asyncio.run(processor.submit_order(request))
+
+        names = [event.name for event in bus.events]
+        self.assertIn("ORDER_REJECTED", names)
+        self.assertNotIn("ORDER_ACCEPTED", names)
+        rejected = next(event for event in bus.events if event.name == "ORDER_REJECTED")
+        self.assertIn("HTTP 403", rejected.payload["reason"])
+
     def test_extract_response_diagnostics(self):
         processor = self.make_processor(
             client=DummyClient(),

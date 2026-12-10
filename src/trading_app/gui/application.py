@@ -499,7 +499,7 @@ class TradingApplication:
             quote = self.on_get_quote(
                 symbol
             )
-            self.logger.debug("APPLICATION cached quote: %s : %s", quote, type(quote),)
+            self.logger.debug("Cached quote for %s", symbol)
 
             if quote is not None:
 

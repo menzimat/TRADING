@@ -1,4 +1,5 @@
 import numpy as np
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from trading_app.services.trade_sound import (
@@ -7,6 +8,17 @@ from trading_app.services.trade_sound import (
     TradeSoundSettings,
 )
 from trading_app.services import trade_sound
+
+
+def install_fake_audio_backend(monkeypatch, *, devices, stream_factory):
+    monkeypatch.setattr(
+        trade_sound,
+        "sd",
+        SimpleNamespace(
+            query_devices=lambda: devices,
+            OutputStream=stream_factory,
+        ),
+    )
 
 
 def test_buy_and_sell_waveforms_are_generated_without_starting_audio():
@@ -110,9 +122,10 @@ def test_string_device_name_resolves_to_matching_output_index(monkeypatch):
         {"name": "Monitor", "max_output_channels": 0},
         {"name": "PipeWire", "max_output_channels": 2},
     ]
-    monkeypatch.setattr(trade_sound.sd, "query_devices", lambda: devices)
     stream = MagicMock()
-    monkeypatch.setattr(trade_sound.sd, "OutputStream", lambda **kwargs: stream)
+    install_fake_audio_backend(
+        monkeypatch, devices=devices, stream_factory=lambda **kwargs: stream
+    )
 
     service = TradeSoundService(
         TradeSoundSettings(enabled=True, device="pipewire")
@@ -129,10 +142,11 @@ def test_string_device_name_matches_backend_name_containing_pipewire(monkeypatch
     devices = [
         {"name": "PipeWire: ALSA Output", "max_output_channels": 2},
     ]
-    monkeypatch.setattr(trade_sound.sd, "query_devices", lambda: devices)
     stream = MagicMock()
     output_stream = MagicMock(return_value=stream)
-    monkeypatch.setattr(trade_sound.sd, "OutputStream", output_stream)
+    install_fake_audio_backend(
+        monkeypatch, devices=devices, stream_factory=output_stream
+    )
 
     service = TradeSoundService(
         TradeSoundSettings(enabled=True, device="PipeWire")
@@ -145,10 +159,12 @@ def test_string_device_name_matches_backend_name_containing_pipewire(monkeypatch
 
 def test_numeric_device_index_is_passed_through(monkeypatch):
     query_devices = MagicMock(side_effect=AssertionError("should not query"))
-    monkeypatch.setattr(trade_sound.sd, "query_devices", query_devices)
     stream = MagicMock()
     output_stream = MagicMock(return_value=stream)
-    monkeypatch.setattr(trade_sound.sd, "OutputStream", output_stream)
+    install_fake_audio_backend(
+        monkeypatch, devices=[], stream_factory=output_stream
+    )
+    monkeypatch.setattr(trade_sound.sd, "query_devices", query_devices)
 
     service = TradeSoundService(
         TradeSoundSettings(enabled=True, device=21)
