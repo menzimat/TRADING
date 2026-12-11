@@ -718,6 +718,9 @@ class TradingApplication:
                 quote
             )
 
+    def update_quote_volume_metric(self, symbol, volume_change_60s):
+        self.quote_table.update_volume_change_60s(symbol, volume_change_60s)
+
     def update_trading_panel_quote(self, symbol, quote):
         """Update the trade panel without redrawing the QuoteTable."""
         if self.trade_instruction_panel.selected_symbol == symbol:

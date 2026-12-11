@@ -873,6 +873,13 @@ class Runtime:
                     payload,
                 )
                 return
+            elif event.name == "QUOTE_VOLUME_METRIC_UPDATED":
+                payload = event.payload or {}
+                self.gui.update_quote_volume_metric(
+                    payload.get("symbol", ""),
+                    payload.get("volume_change_60s", 0),
+                )
+                return
             elif event.name == "POSITIONS_UPDATED":
 
                 payload = event.payload or {}

@@ -47,6 +47,7 @@ class QuoteTable:
         "bid",
         "ask",
         "volume",
+        "volume_change_60s",
         "position",
     )
 
@@ -56,6 +57,7 @@ class QuoteTable:
         "bid": "Bid",
         "ask": "Ask",
         "volume": "Volume",
+        "volume_change_60s": "Shares Δ (60s)",
         "position": "Position",
     }
 
@@ -65,6 +67,7 @@ class QuoteTable:
         "bid": 80,
         "ask": 80,
         "volume": 100,
+        "volume_change_60s": 110,
         "position": 90,
     }
 
@@ -315,6 +318,25 @@ class QuoteTable:
 
         if self.sort_column is not None:
             self._apply_sort()
+
+    def update_volume_change_60s(self, symbol: str, value: int) -> None:
+        """Update the rolling traded-share count for an existing quote row."""
+        symbol = symbol.upper()
+        quote = self.row_cache.get(symbol)
+        if quote is None:
+            return
+        if isinstance(quote, dict):
+            quote = dict(quote)
+            quote["volume_change_60s"] = value
+        else:
+            # Quote payloads are normally dictionaries; preserve the row cache
+            # for other payload types while using an overlay for display.
+            quote = {name: self._field(quote, name) for name in ("last", "bid", "ask", "volume")}
+            quote["volume_change_60s"] = value
+        self.row_cache[symbol] = quote
+        iid = self.symbol_rows.get(symbol)
+        if iid:
+            self.tree.set(iid, "volume_change_60s", f"{value:,.0f}")
 
     def _update_symbol_color(self, row_id):
         symbol = self.tree.item(row_id, "text")
@@ -586,13 +608,23 @@ class QuoteTable:
             self._field(quote, "last"),
             self._field(quote, "bid"),
             self._field(quote, "ask"),
-            self._field(quote, "volume"),
+            self._format_volume(self._field(quote, "volume")),
+            f"{self._field(quote, 'volume_change_60s') or 0:,.0f}",
             self._position_value(symbol),
         )
 
     def _position_value(self, symbol):
         return self.position_cache.get(symbol.upper(), 0)
 
+
+    @staticmethod
+    def _format_volume(value):
+        if value in (None, ""):
+            return ""
+        try:
+            return f"{float(str(value).replace(',', '')):,.0f}"
+        except (TypeError, ValueError, OverflowError):
+            return value
 
     @staticmethod
     def _field(
