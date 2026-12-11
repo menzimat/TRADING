@@ -47,14 +47,24 @@ class  ScannerEngine:
 
         symbol = event.payload["symbol"].upper()
 
-        if not self.scanner_state.is_watch_symbol(symbol):
-            self.logger.debug(
-                "ScannerEngine.on_quote DROPPING: %s",
-                symbol,
-            )
-            return
-        
+        is_watch_symbol = self.scanner_state.is_watch_symbol(symbol)
         state = self.scanner_state.update_quote(event.payload)
+
+        # Keep rolling volume history for every subscribed symbol. Only watch
+        # symbols feed the Momentum Table, but the upper quote table also uses
+        # this metric for its broader ticker universe.
+        await self.bus.publish_system(
+            SystemEvent(
+                name="QUOTE_VOLUME_METRIC_UPDATED",
+                payload={
+                    "symbol": symbol,
+                    "volume_change_60s": state.volume_change_from(60),
+                },
+            )
+        )
+
+        if not is_watch_symbol:
+            return
 
         try:
             snapshot = self.scanner_state.dirty_snapshot()

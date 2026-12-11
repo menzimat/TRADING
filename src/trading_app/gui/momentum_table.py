@@ -30,7 +30,7 @@ class MomentumTable:
         "Momentum",
         "Price %",
         "Shares Change (60s)",
-        "Total Volume",
+        "Volume",
         "Last",
         "Symbol",
     )
@@ -371,7 +371,7 @@ class MomentumTable:
             "Momentum": "momentum_score",
             "Price %": "price_pct",
             "Shares Change (60s)": "volume_change_60s",
-            "Total Volume": "volume",
+            "Volume": "volume",
             "Last": "last",
         }
 
@@ -398,7 +398,7 @@ class MomentumTable:
         )
 
         self.sort_selection = tk.StringVar(
-            value="Total Volume"
+            value="Volume"
         )
 
         controls = ttk.Frame(
@@ -520,7 +520,7 @@ class MomentumTable:
             "last": "Last",
             "bid": "Bid",
             "ask": "Ask",
-            "volume": "Total Volume",
+            "volume": "Volume",
             "volume_change_60s": "Shares Δ (60s)",
             "price_pct": "Price %",
             "momentum_score": "Momentum",
