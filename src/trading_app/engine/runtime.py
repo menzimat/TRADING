@@ -28,6 +28,8 @@ from dataclasses import replace
 from typing import Optional
 import logging
 import re
+from datetime import datetime, time as datetime_time, timedelta
+from zoneinfo import ZoneInfo
 
 from trading_app.bus import (
     CommandEvent,
@@ -116,6 +118,10 @@ class Runtime:
         self.realtime_trading_quotes = False
         self.realtime_quote_queue = queue.Queue(maxsize=1)
         self.realtime_quote_poll_ms = 5
+        self._chart_history_pending = set()
+        self._chart_history_requested = set()
+        self._chart_history_lock = threading.Lock()
+        self._chart_history_semaphore = None
 
         self.trading_config = trading_config
 
@@ -137,6 +143,7 @@ class Runtime:
             "CONNECTED", "DISCONNECTED", "STREAM_ERROR",
             "ACCOUNTS_LOADED", "POSITIONS_UPDATED", "SYMBOL_ADD_FAILED",
             "SYMBOL_ADD_SUCCEEDED", "SYMBOLS_RELOADED",
+            "CHART_HISTORY_READY",
         }
         critical = (
             isinstance(event, SystemEvent)
@@ -198,6 +205,102 @@ class Runtime:
     ):
 
         self.gui = gui
+
+    def request_chart_history(self, symbol, session_day):
+        """Fetch daily and current-session minute bars on the shared async client."""
+        symbol = str(symbol).strip().upper()
+        session_day = session_day.isoformat() if hasattr(session_day, "isoformat") else str(session_day)
+        key = (symbol, session_day)
+        with self._chart_history_lock:
+            if key in self._chart_history_requested:
+                return
+            self._chart_history_requested.add(key)
+            loop = self.loop
+            if loop is None or not loop.is_running():
+                self._chart_history_pending.add(key)
+                return
+        self._submit_chart_history(key, loop)
+
+    def _submit_chart_history(self, key, loop):
+        symbol, session_day = key
+        future = asyncio.run_coroutine_threadsafe(
+            self._fetch_chart_history(symbol, session_day),
+            loop,
+        )
+        future.add_done_callback(
+            lambda completed, request_key=key:
+                self._chart_history_finished(request_key, completed)
+        )
+
+    async def _fetch_chart_history(self, symbol, session_day):
+        from datetime import date
+
+        from trading_app.gui.market_hours import CENTRAL
+
+        target_day = date.fromisoformat(session_day)
+        now = datetime.now(CENTRAL)
+        minute_start = datetime.combine(
+            target_day - timedelta(days=1),
+            datetime_time(20, 0),
+            tzinfo=CENTRAL,
+        )
+        client = self.command_processor.client
+        chart_settings = getattr(self.trading_config, "charts", None)
+        indicator_settings = getattr(chart_settings, "indicators", {}) or {}
+        ema_settings = indicator_settings.get("ema", {})
+        async with self._chart_history_semaphore:
+            daily_response, minute_response = await asyncio.gather(
+                client.get_price_history_every_day(
+                    symbol,
+                    start_datetime=now - timedelta(
+                        days=int(ema_settings.get("history_days", 550))
+                    ),
+                    end_datetime=now,
+                    need_extended_hours_data=False,
+                ),
+                client.get_price_history_every_minute(
+                    symbol,
+                    start_datetime=minute_start,
+                    end_datetime=now,
+                    need_extended_hours_data=bool(
+                        ema_settings.get("include_extended_hours", True)
+                    ),
+                ),
+            )
+        daily_response.raise_for_status()
+        minute_response.raise_for_status()
+        return {
+            "daily": daily_response.json(),
+            "minute": minute_response.json(),
+        }
+
+    def _chart_history_finished(self, key, future):
+        symbol, session_day = key
+        try:
+            payload = future.result()
+            error = None
+        except Exception as exc:
+            logger.exception("Unable to fetch chart history for %s", symbol)
+            payload = None
+            error = str(exc)
+            with self._chart_history_lock:
+                self._chart_history_requested.discard(key)
+        if self.gui is None:
+            return
+        try:
+            self._enqueue_gui_event(
+                SystemEvent(
+                    "CHART_HISTORY_READY",
+                    {
+                        "symbol": symbol,
+                        "session_day": session_day,
+                        "payload": payload,
+                        "error": error,
+                    },
+                )
+            )
+        except queue.Full:
+            logger.error("GUI queue full; chart history result dropped for %s", symbol)
 
     def add_symbol(self, symbol: str) -> bool:
         """Queue a new market-data subscription requested by the Tk GUI."""
@@ -449,9 +552,15 @@ class Runtime:
 
     async def _async_main(self):
 
-        self.loop = (
-            asyncio.get_running_loop()
-        )
+        active_loop = asyncio.get_running_loop()
+        self._chart_history_semaphore = asyncio.Semaphore(2)
+        self.loop = active_loop
+
+        with self._chart_history_lock:
+            pending_chart_history = tuple(self._chart_history_pending)
+            self._chart_history_pending.clear()
+        for request_key in pending_chart_history:
+            self._submit_chart_history(request_key, self.loop)
 
 
         #
@@ -837,6 +946,15 @@ class Runtime:
             event.name if isinstance(event, SystemEvent) else type(event).__name__,
         )
         if isinstance(event, SystemEvent):
+            if event.name == "CHART_HISTORY_READY":
+                payload = event.payload or {}
+                self.gui.apply_chart_history(
+                    payload.get("symbol", ""),
+                    payload.get("session_day", ""),
+                    payload.get("payload"),
+                    payload.get("error"),
+                )
+                return
             if event.name == "SYMBOL_ADD_FAILED":
                 payload = event.payload or {}
                 self.gui.symbol_add_failed(

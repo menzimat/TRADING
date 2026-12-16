@@ -246,6 +246,32 @@ charts:
   candle_colors:
     buy: green
     sell: red
+  indicators:
+    ema:
+      periods: [20, 50, 200]
+      source: completed_daily_history
+      history_days: 550
+      include_extended_hours: true
+      visible_on_open: false
+      colors:
+        20: "#4fc3f7"
+        50: "#ffb74d"
+        200: "#ce93d8"
+      developing_daily: true
+    vwap:
+      color: "#fdd835"
+      visible_on_open: false
+      calculation: bar_approximation
+      price_basis: typical
+      volume_source: cumulative_quote_volume_delta
+      session_reset: calendar_day
+    luld:
+      upper_color: "#ff7043"
+      lower_color: "#ff7043"
+      window_seconds: 300
+      band_pct: null
+      visible_on_open: false
+      source: official_feed_required
 
 
 # ------------------------------------------------------------

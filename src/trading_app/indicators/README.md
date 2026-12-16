@@ -119,6 +119,24 @@ The adapter follows Finplot's `update_data(..., gfx=False)` then `update_gfx()`
 pattern. Validate the exact column expectations against the Finplot version
 installed in the project before wiring it into the production chart.
 
+## Current application chart integration
+
+When a symbol is selected, the chart manager requests daily history and the
+current trading session's one-minute history asynchronously through the
+application's authenticated Schwab client. EMA20/50/200 use completed daily
+closes as their seed and the available extended-hours minute closes for the
+developing session. A single EMA toolbar toggle controls the three overlays.
+New quote updates revise the latest developing EMA points. The histories are
+cached per symbol and trading session, so the three interval windows share one
+pair of API requests.
+
+VWAP is plotted from observed chart bars and cumulative quote-volume changes.
+It is approximate and may omit activity from before the chart opened; it is
+not exact trade VWAP. LULD lines need eligible transaction data and a tier
+policy or official provider bands. The current quote flow does not provide
+those inputs, so those overlays remain unwired. MACD remains a separate
+pane/window integration task.
+
 ## Operational notes
 
 - Keep one indicator state per ticker; keep interval-specific candle frames.

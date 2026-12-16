@@ -193,6 +193,7 @@ class Engine:
             hotkey_manager= self.hotkey_manager,
 
             get_quote=self.state_engine.get_quote,
+            on_chart_history_request=self.runtime.request_chart_history,
 
             on_order= self.runtime.submit_order,
 

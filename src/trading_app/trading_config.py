@@ -175,6 +175,7 @@ class TemplateDefinition:
 class ChartSettings:
     buy_color: str = "green"
     sell_color: str = "red"
+    indicators: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -485,6 +486,9 @@ class TradingConfig:
                 ),
                 sell_color=str(
                     cfg.get("charts", {}).get("candle_colors", {}).get("sell", "red")
+                ),
+                indicators=deepcopy(
+                    cfg.get("charts", {}).get("indicators", {})
                 ),
             ),
         )

@@ -48,6 +48,7 @@ def map_daily_emas_to_intraday(
     periods=(20, 50, 200),
     *,
     include_developing_session: bool = True,
+    session_keys=None,
 ) -> pd.DataFrame:
     """Map daily EMA levels to each intraday candle.
 
@@ -68,7 +69,13 @@ def map_daily_emas_to_intraday(
     daily_close = normalize_daily_closes(daily_data)
 
     out = pd.DataFrame(index=intra.index)
-    session_dates = pd.Index(intra.index.date)
+    session_dates = (
+        pd.Index(intra.index.date)
+        if session_keys is None
+        else pd.Index(session_keys)
+    )
+    if len(session_dates) != len(intra):
+        raise ValueError("session_keys length must match intraday bars")
     alpha = {int(p): 2.0 / (int(p) + 1.0) for p in periods}
 
     for session_date in pd.unique(session_dates):
@@ -89,8 +96,9 @@ def map_daily_emas_to_intraday(
                     for j, pos in enumerate(positions):
                         px = close.iloc[pos]
                         if pd.notna(px):
-                            prior_ema = a * float(px) + (1.0 - a) * prior_ema
-                        values[j] = prior_ema
+                            values[j] = a * float(px) + (1.0 - a) * prior_ema
+                        else:
+                            values[j] = prior_ema
                 else:
                     values[:] = prior_ema
             out.loc[intra.index[positions], col] = values

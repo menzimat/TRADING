@@ -86,6 +86,7 @@ class TradingApplication:
         trade_instruction_factory=None,
         hotkey_manager=None,
         get_quote=None,
+        on_chart_history_request=None,
         on_order=None,
         on_instruction_submit=None,
         on_connect=None,
@@ -134,6 +135,8 @@ class TradingApplication:
             self.root,
             buy_color=getattr(chart_settings, "buy_color", "green"),
             sell_color=getattr(chart_settings, "sell_color", "red"),
+            indicator_settings=getattr(chart_settings, "indicators", {}),
+            request_history=on_chart_history_request,
             get_quote=self.get_quote,
         )
         self._market_status_after_id = None
@@ -794,6 +797,14 @@ class TradingApplication:
 
     def _sync_chart_symbols(self):
         self.chart_manager.set_symbols(self.quote_table.get_symbols())
+
+    def apply_chart_history(self, symbol, session_day, payload=None, error=None):
+        self.chart_manager.apply_symbol_history(
+            symbol,
+            session_day,
+            payload,
+            error,
+        )
 
     @staticmethod
     def _has_complete_quote(quote):
