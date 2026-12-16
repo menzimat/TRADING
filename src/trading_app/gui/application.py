@@ -42,6 +42,7 @@ from trading_app.gui.trade_instruction_panel import (
 from trading_app.gui.momentum_table import (
     MomentumTable,
 )
+from trading_app.gui.charts import ChartWindowManager
 from trading_app.gui.market_hours import (
     CENTRAL,
     market_status,
@@ -128,6 +129,13 @@ class TradingApplication:
         )
 
         self.root = tk.Tk()
+        chart_settings = getattr(trading_config, "charts", None)
+        self.chart_manager = ChartWindowManager(
+            self.root,
+            buy_color=getattr(chart_settings, "buy_color", "green"),
+            sell_color=getattr(chart_settings, "sell_color", "red"),
+            get_quote=self.get_quote,
+        )
         self._market_status_after_id = None
         self._market_close_watch_until = None
 
@@ -340,6 +348,7 @@ class TradingApplication:
         self.quote_table = QuoteTable(
                     left,
                     period_seconds=self.momentum_table.period_seconds,
+                    on_chart=self._open_chart,
                     on_select=
                         self._symbol_selected,
                     on_delete=
@@ -581,6 +590,7 @@ class TradingApplication:
         if self.quote_table.add_symbol(symbol):
             self.quote_table.select_symbol(symbol)
             self.status_bar.set_message(f"Adding {symbol}…")
+            self._sync_chart_symbols()
         else:
             self.status_bar.set_message(f"Could not create a table row for {symbol}.")
             self.logger.error("Table rejected manual symbol row for %s", symbol)
@@ -589,6 +599,7 @@ class TradingApplication:
         """Remove a placeholder whose market-data subscription failed."""
 
         self.quote_table.remove_symbol(symbol)
+        self._sync_chart_symbols()
         if self.trade_instruction_panel.selected_symbol == symbol.upper():
             self.trade_instruction_panel.set_symbol(None)
         self.status_bar.set_message(
@@ -604,6 +615,7 @@ class TradingApplication:
             return
 
         self.quote_table.remove_symbol(symbol)
+        self._sync_chart_symbols()
 
         if self.trade_instruction_panel.selected_symbol == symbol.upper():
             self.trade_instruction_panel.set_symbol(None)
@@ -729,6 +741,9 @@ class TradingApplication:
             self.trade_instruction_panel.set_quote(
                 quote
             )
+        self.chart_manager.update_quote(symbol, quote)
+        if symbol.upper() not in self.chart_manager._symbols:
+            self._sync_chart_symbols()
 
     def update_quote_volume_metric(self, symbol, volume_change_60s):
         self.quote_table.update_volume_change_60s(symbol, volume_change_60s)
@@ -749,6 +764,7 @@ class TradingApplication:
                 symbol,
                 quantity,
             )
+        self._sync_chart_symbols()
 
     def replace_symbols(self, symbols, positions=None):
         """Rebuild QuoteTable from current complete quotes after reload."""
@@ -774,6 +790,10 @@ class TradingApplication:
                 self.quote_table.update_quote(symbol, quote)
 
         self.trade_instruction_panel.set_symbol(None)
+        self._sync_chart_symbols()
+
+    def _sync_chart_symbols(self):
+        self.chart_manager.set_symbols(self.quote_table.get_symbols())
 
     @staticmethod
     def _has_complete_quote(quote):
@@ -794,6 +814,18 @@ class TradingApplication:
         self.status_bar.set_connection(
             status
         )
+
+    def _open_chart(self, symbol):
+        quote = self.get_quote(symbol) if self.get_quote else None
+        try:
+            self.chart_manager.open_symbol(
+                symbol,
+                quote,
+                self.quote_table.get_symbols(),
+            )
+        except Exception:
+            self.logger.exception("Unable to open candlestick chart for %s", symbol)
+            self.status_bar.set_message(f"Unable to open chart for {symbol}.")
 
 
     def set_market_status(
@@ -843,6 +875,8 @@ class TradingApplication:
 
 
     def shutdown(self):
+
+        self.chart_manager.shutdown()
 
         if self._market_status_after_id is not None:
             try:

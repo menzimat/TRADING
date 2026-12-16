@@ -254,6 +254,7 @@ class StateEngine:
                         "ask": current.ask,
                         "last": current.last,
                         "volume": current.volume,
+                        "timestamp": time.time(),
                     },
                 )
             )
