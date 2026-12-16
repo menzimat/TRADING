@@ -20,6 +20,7 @@ import logging
 import re
 import tkinter as tk
 from tkinter import ttk, messagebox
+from datetime import datetime, timedelta
 
 
 from trading_app.gui.application_menus import (
@@ -40,6 +41,11 @@ from trading_app.gui.trade_instruction_panel import (
 
 from trading_app.gui.momentum_table import (
     MomentumTable,
+)
+from trading_app.gui.market_hours import (
+    CENTRAL,
+    market_status,
+    next_status_check,
 )
 
 from trading_app.gui.theme import (configure_dark_theme, DARK)
@@ -122,6 +128,8 @@ class TradingApplication:
         )
 
         self.root = tk.Tk()
+        self._market_status_after_id = None
+        self._market_close_watch_until = None
 
         self.root.title(
             "Schwab Trading Terminal"
@@ -139,6 +147,8 @@ class TradingApplication:
 
         self._build_menu()
         self.root.protocol("WM_DELETE_WINDOW", self._exit)
+        self._refresh_market_status()
+        self._schedule_market_status_update()
 
 
     # -------------------------------------------------------------
@@ -323,17 +333,18 @@ class TradingApplication:
         )
 
 
+        self.momentum_table = MomentumTable(
+            left
+        )
+
         self.quote_table = QuoteTable(
                     left,
+                    period_seconds=self.momentum_table.period_seconds,
                     on_select=
                         self._symbol_selected,
                     on_delete=
                         self._remove_symbol,
                 )
-
-        self.momentum_table = MomentumTable(
-            left
-        )
 
         left.add(
             self.quote_table.widget(),
@@ -694,6 +705,7 @@ class TradingApplication:
         self.momentum_table.update_scanner(
             scanner_data
         )
+        self.quote_table.update_scanner_metrics(scanner_data)
 
 
     def update_quote(
@@ -793,6 +805,37 @@ class TradingApplication:
             status
         )
 
+    def _refresh_market_status(self):
+        self.set_market_status(market_status())
+
+    def _schedule_market_status_update(self):
+        event_time, close_time = next_status_check()
+        self._market_close_watch_until = close_time
+        delay_ms = max(
+            1,
+            int((event_time - datetime.now(CENTRAL)).total_seconds() * 1000),
+        )
+        self._market_status_after_id = self.root.after(
+            delay_ms,
+            self._market_status_timer_fired,
+        )
+
+    def _market_status_timer_fired(self):
+        self._market_status_after_id = None
+        self._refresh_market_status()
+
+        close_time = self._market_close_watch_until
+        now = datetime.now(CENTRAL)
+        if close_time is not None and now < close_time + timedelta(minutes=1):
+            self._market_status_after_id = self.root.after(
+                30_000,
+                self._market_status_timer_fired,
+            )
+            return
+
+        self._market_close_watch_until = None
+        self._schedule_market_status_update()
+
 
     def run(self):
 
@@ -800,5 +843,12 @@ class TradingApplication:
 
 
     def shutdown(self):
+
+        if self._market_status_after_id is not None:
+            try:
+                self.root.after_cancel(self._market_status_after_id)
+            except tk.TclError:
+                pass
+            self._market_status_after_id = None
 
         self.root.destroy()
