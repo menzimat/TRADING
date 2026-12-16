@@ -1,4 +1,5 @@
 *.txt
+*.ps
 gui.py
 test.py
 certs/*.crt
