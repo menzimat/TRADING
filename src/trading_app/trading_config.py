@@ -15,7 +15,7 @@ cfg.defaults["tif"]
 """
 
 from __future__ import annotations
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional, TYPE_CHECKING
 from pathlib import Path
 import yaml
@@ -172,6 +172,12 @@ class TemplateDefinition:
     tif: Optional[TimeInForce] = None
 
 @dataclass(frozen=True)
+class ChartSettings:
+    buy_color: str = "green"
+    sell_color: str = "red"
+
+
+@dataclass(frozen=True)
 class TradingConfig:
 
     defaults: TradingDefaults
@@ -179,6 +185,7 @@ class TradingConfig:
     hotkeys: dict[str, str]
     templates: dict[str, TemplateDefinition]
     sounds: TradeSoundSettings
+    charts: ChartSettings = field(default_factory=ChartSettings)
 
     def get_hotkey(self, key: str) -> dict | None:
         return self.config["hotkeys"].get(key)
@@ -472,6 +479,14 @@ class TradingConfig:
             hotkeys=hotkeys,
             templates=templates,
             sounds=sounds,
+            charts=ChartSettings(
+                buy_color=str(
+                    cfg.get("charts", {}).get("candle_colors", {}).get("buy", "green")
+                ),
+                sell_color=str(
+                    cfg.get("charts", {}).get("candle_colors", {}).get("sell", "red")
+                ),
+            ),
         )
     
     def resolve_price_offset(self, offset):

@@ -241,6 +241,13 @@ sounds:
     duration: 0.12
 
 
+# Standalone finplot candlestick chart colors.
+charts:
+  candle_colors:
+    buy: green
+    sell: red
+
+
 # ------------------------------------------------------------
 # Reusable order templates
 # ------------------------------------------------------------

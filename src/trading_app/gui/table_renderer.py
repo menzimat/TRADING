@@ -80,12 +80,14 @@ class QuoteTable:
         *,
         on_select: Optional[Callable[[str], None]] = None,
         on_delete: Optional[Callable[[str], None]] = None,
+        on_chart: Optional[Callable[[str], None]] = None,
         period_seconds=None,
     ):
         self.parent = parent
 
         self.on_select = on_select
         self.on_delete = on_delete
+        self.on_chart = on_chart
         self.period_seconds = period_seconds
         self.scanner_metrics: Dict[str, Any] = {}
         if self.period_seconds is not None:
@@ -135,6 +137,11 @@ class QuoteTable:
             label="Delete",
             command=self._delete_context_symbol,
         )
+        if self.on_chart:
+            self.context_menu.add_command(
+                label="Open Candlestick Chart Row",
+                command=self._open_context_chart,
+            )
         self._context_symbol = None
 
         self._build_columns()
@@ -575,6 +582,12 @@ class QuoteTable:
     def _delete_context_symbol(self):
         if self._context_symbol and self.on_delete:
             self.on_delete(self._context_symbol)
+
+        self._context_symbol = None
+
+    def _open_context_chart(self):
+        if self._context_symbol and self.on_chart:
+            self.on_chart(self._context_symbol)
 
         self._context_symbol = None
 
