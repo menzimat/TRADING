@@ -48,6 +48,7 @@ class QuoteTable:
         "ask",
         "volume",
         "volume_change_60s",
+        "price_pct",
         "position",
     )
 
@@ -58,6 +59,7 @@ class QuoteTable:
         "ask": "Ask",
         "volume": "Volume",
         "volume_change_60s": "Shares Δ (60s)",
+        "price_pct": "Price %",
         "position": "Position",
     }
 
@@ -68,6 +70,7 @@ class QuoteTable:
         "ask": 80,
         "volume": 100,
         "volume_change_60s": 110,
+        "price_pct": 85,
         "position": 90,
     }
 
@@ -77,11 +80,16 @@ class QuoteTable:
         *,
         on_select: Optional[Callable[[str], None]] = None,
         on_delete: Optional[Callable[[str], None]] = None,
+        period_seconds=None,
     ):
         self.parent = parent
 
         self.on_select = on_select
         self.on_delete = on_delete
+        self.period_seconds = period_seconds
+        self.scanner_metrics: Dict[str, Any] = {}
+        if self.period_seconds is not None:
+            self.period_seconds.trace_add("write", self._period_changed)
 
         #
         # Internal row cache:
@@ -284,6 +292,7 @@ class QuoteTable:
         self.row_cache[symbol] = quote
 
         values = self._quote_to_row(symbol, quote)
+        values = (*values[:6], self._format_price_pct(self.scanner_metrics.get(symbol, quote)), values[7])
 
         if symbol in self.symbol_rows:
 
@@ -338,6 +347,35 @@ class QuoteTable:
         if iid:
             self.tree.set(iid, "volume_change_60s", f"{value:,.0f}")
 
+    def update_scanner_metrics(self, scanner_data) -> None:
+        """Cache calculated scanner metrics and update matching visible rows."""
+        for symbol, metrics in scanner_data.items():
+            symbol = symbol.upper()
+            self.scanner_metrics[symbol] = metrics
+            quote = self.row_cache.get(symbol)
+            iid = self.symbol_rows.get(symbol)
+            if quote is None or iid is None:
+                continue
+            self.tree.set(iid, "price_pct", self._format_price_pct(metrics))
+
+    def _period_changed(self, *_args):
+        for symbol, iid in self.symbol_rows.items():
+            quote = self.row_cache.get(symbol, {})
+            self.tree.set(iid, "price_pct", self._format_price_pct(self.scanner_metrics.get(symbol, quote)))
+
+    def _format_price_pct(self, data):
+        period_key = {
+            5: "pct_5s",
+            10: "pct_10s",
+            30: "pct_30s",
+            60: "pct_1m",
+            300: "pct_5m",
+        }.get(self.period_seconds.get() if self.period_seconds is not None else 60, "pct_1m")
+        try:
+            return f"{float(data.get(period_key, data.get('price_pct', 0))):.2f}%"
+        except (TypeError, ValueError):
+            return "0.00%"
+
     def _update_symbol_color(self, row_id):
         symbol = self.tree.item(row_id, "text")
         color = "#FFFFFF"  # White for neutral
@@ -364,7 +402,7 @@ class QuoteTable:
         iid = self.tree.insert(
             "",
             "end",
-            values=(symbol, "", "", "", "", self._position_value(symbol)),
+            values=(symbol, "", "", "", "", "", self._position_value(symbol)),
             tags=("neutral",),
         )
         self.symbol_rows[symbol] = iid
@@ -610,6 +648,7 @@ class QuoteTable:
             self._field(quote, "ask"),
             self._format_volume(self._field(quote, "volume")),
             f"{self._field(quote, 'volume_change_60s') or 0:,.0f}",
+            self._format_price_pct(self.scanner_metrics.get(symbol, quote)) if isinstance(quote, dict) else "0.00%",
             self._position_value(symbol),
         )
 
