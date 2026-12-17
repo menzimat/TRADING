@@ -684,6 +684,17 @@ class SchwabStreamer:
                 "Processed %d Schwab quote records",
                 self._quote_records_received,
             )
+        for record in records:
+            quote = self.parse_quote(record)
+            if quote is None:
+                continue
+
+            await self.bus.publish_market(
+                MarketEvent(
+                    event=EventType.QUOTES,
+                    payload=quote,
+                )
+            )
 
     async def handle_nyse_book(self, message):
         await self._publish_book(message, "NYSE")
@@ -778,17 +789,6 @@ class SchwabStreamer:
                     self._level2_nasdaq_initialized = True
             except Exception:
                 logger.exception("Unable to subscribe %s Level 2 for %s", venue, symbol)
-        for record in records:
-            quote = self.parse_quote(record)
-            if quote is None:
-                continue
-
-            await self.bus.publish_market(
-                MarketEvent(
-                    event=EventType.QUOTES,
-                    payload=quote,
-                )
-            )
 
     async def handle_account_activity(self, message):
         """
