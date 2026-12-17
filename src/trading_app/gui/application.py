@@ -43,6 +43,7 @@ from trading_app.gui.momentum_table import (
     MomentumTable,
 )
 from trading_app.gui.charts import ChartWindowManager
+from trading_app.gui.level2 import Level2Window
 from trading_app.gui.market_hours import (
     CENTRAL,
     market_status,
@@ -103,6 +104,7 @@ class TradingApplication:
         on_simulation_changed=None,
         on_get_quote=None,
         on_realtime_trading_quotes_changed=None,
+        on_level2_symbol_changed=None,
     ):
         self.on_order = on_order
         self.trading_config = trading_config
@@ -128,6 +130,7 @@ class TradingApplication:
         self.on_realtime_trading_quotes_changed = (
             on_realtime_trading_quotes_changed
         )
+        self.on_level2_symbol_changed = on_level2_symbol_changed
 
         self.root = tk.Tk()
         chart_settings = getattr(trading_config, "charts", None)
@@ -138,6 +141,12 @@ class TradingApplication:
             indicator_settings=getattr(chart_settings, "indicators", {}),
             request_history=on_chart_history_request,
             get_quote=self.get_quote,
+        )
+        self.level2_window = Level2Window(
+            self.root,
+            lambda: self.quote_table.get_symbols() if hasattr(self, "quote_table") else [],
+            self._level2_symbol_changed,
+            settings=getattr(trading_config, "level2", None),
         )
         self._market_status_after_id = None
         self._market_close_watch_until = None
@@ -449,7 +458,26 @@ class TradingApplication:
 
             on_reload_symbols=
                 self._reload_symbols,
+
+            on_level2=self._open_level2,
         )
+
+    def _level2_symbol_changed(self, symbol):
+        if self.on_level2_symbol_changed:
+            self.on_level2_symbol_changed(symbol)
+
+    def _open_level2(self):
+        symbol = self.quote_table.get_selected_symbol() or self.get_selected_symbol()
+        if not symbol:
+            symbols = self.quote_table.get_symbols()
+            symbol = symbols[0] if symbols else None
+        self.level2_window.open(symbol)
+
+    def apply_level2_updates(self, updates):
+        self.level2_window.apply_updates(updates)
+
+    def set_level2_connection(self, state):
+        self.level2_window.set_connection(state)
 
 
     # -------------------------------------------------------------
@@ -797,6 +825,7 @@ class TradingApplication:
 
     def _sync_chart_symbols(self):
         self.chart_manager.set_symbols(self.quote_table.get_symbols())
+        self.level2_window.refresh_symbols()
 
     def apply_chart_history(self, symbol, session_day, payload=None, error=None):
         self.chart_manager.apply_symbol_history(
@@ -888,6 +917,8 @@ class TradingApplication:
     def shutdown(self):
 
         self.chart_manager.shutdown()
+        if self.level2_window.window is not None:
+            self.level2_window.close()
 
         if self._market_status_after_id is not None:
             try:

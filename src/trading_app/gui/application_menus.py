@@ -48,6 +48,7 @@ class ApplicationMenus:
         on_about: Optional[Callable] = None,
         on_refresh: Optional[Callable] = None,
         on_reload_symbols: Optional[Callable] = None,
+        on_level2: Optional[Callable] = None,
     ):
 
         self.root = root
@@ -63,6 +64,7 @@ class ApplicationMenus:
         self.on_about = on_about
         self.on_refresh = on_refresh
         self.on_reload_symbols = on_reload_symbols
+        self.on_level2 = on_level2
 
 
         self.menu = tk.Menu( root )
@@ -174,6 +176,11 @@ class ApplicationMenus:
             command=self._refresh,
         )
 
+        menu.add_command(
+            label="Level 2 Book",
+            command=self._level2,
+        )
+
 
         self.menu.add_cascade(
             label="View",
@@ -220,6 +227,10 @@ class ApplicationMenus:
 
         if self.on_reload_symbols:
             self.on_reload_symbols()
+
+    def _level2(self):
+        if self.on_level2:
+            self.on_level2()
 
 
     def _exit(self):

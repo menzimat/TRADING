@@ -28,6 +28,7 @@ from dataclasses import replace
 from typing import Optional
 import logging
 import re
+import threading
 from datetime import datetime, time as datetime_time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -122,6 +123,9 @@ class Runtime:
         self._chart_history_requested = set()
         self._chart_history_lock = threading.Lock()
         self._chart_history_semaphore = None
+        self._level2_lock = threading.Lock()
+        self._level2_symbol = None
+        self._level2_latest = {}
 
         self.trading_config = trading_config
 
@@ -205,6 +209,19 @@ class Runtime:
     ):
 
         self.gui = gui
+
+    def set_level2_symbol(self, symbol):
+        """Select the one symbol whose book is forwarded to the GUI."""
+        symbol = str(symbol).strip().upper() if symbol else None
+        self._level2_symbol = symbol
+        self.streamer.set_level2_target(symbol)
+        with self._level2_lock:
+            self._level2_latest.clear()
+        loop = self.loop
+        if loop is not None and loop.is_running():
+            asyncio.run_coroutine_threadsafe(
+                self.streamer.update_level2_symbol(symbol), loop
+            )
 
     def request_chart_history(self, symbol, session_day):
         """Fetch daily and current-session minute bars on the shared async client."""
@@ -589,6 +606,10 @@ class Runtime:
             ),
 
             asyncio.create_task(
+                self.level2_listener()
+            ),
+
+            asyncio.create_task(
                 self.system_listener()
             ),
 
@@ -851,6 +872,17 @@ class Runtime:
 
                 pass
 
+    async def level2_listener(self):
+        """Forward only the currently selected book snapshots to Tk."""
+        async for event in self.bus.subscribe_level2():
+            if not self.running:
+                break
+            payload = event.payload or {}
+            if payload.get("symbol") != self._level2_symbol:
+                continue
+            with self._level2_lock:
+                self._level2_latest[payload.get("venue")] = payload
+
 
     async def system_listener(self):
 
@@ -890,6 +922,11 @@ class Runtime:
         )
 
         processed = 0
+        with self._level2_lock:
+            level2_updates = self._level2_latest
+            self._level2_latest = {}
+        if level2_updates and self.gui:
+            self.gui.apply_level2_updates(level2_updates)
         while processed < self.gui_events_per_poll:
             try:
                 event = self.gui_critical_queue.get_nowait()
@@ -1036,16 +1073,22 @@ class Runtime:
                 self.gui.set_connection_status(
                     "Connected"
                 )
+                if self.gui:
+                    self.gui.set_level2_connection("Connected")
                 return
             elif event.name == "DISCONNECTED":
                 self.gui.set_connection_status(
                     "Disconnected"
                 )
+                if self.gui:
+                    self.gui.set_level2_connection("Disconnected")
                 return
             elif event.name == "STREAM_ERROR":
                 self.gui.set_connection_status(
                     "Stream Error"
                 )
+                if self.gui:
+                    self.gui.set_level2_connection("Stream Error")
                 return
 
 

@@ -219,6 +219,8 @@ class Engine:
 
             on_ensure_symbol= self.runtime.ensure_symbol,
 
+            on_level2_symbol_changed=self.runtime.set_level2_symbol,
+
             on_flatten_position= self.runtime.flatten_position,
 
             on_simulation_changed= self.runtime.on_simulation_changed,

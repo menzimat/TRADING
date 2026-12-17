@@ -268,10 +268,19 @@ charts:
     luld:
       upper_color: "#ff7043"
       lower_color: "#ff7043"
+
       window_seconds: 300
       band_pct: null
       visible_on_open: false
       source: official_feed_required
+
+# Standalone displayed-depth window. Wall levels are relative to nearby levels.
+level2:
+  levels_per_side: 20
+  elevated_multiple: 1.5
+  significant_multiple: 2.0
+  exceptional_multiple: 3.0
+  imbalance_samples: 12
 
 
 # ------------------------------------------------------------
