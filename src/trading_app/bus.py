@@ -52,6 +52,8 @@ class EventType(Enum):
 
     SYSTEM = auto()
 
+    LEVEL2 = auto()
+
 
 
 class CommandType(Enum):
@@ -119,6 +121,7 @@ class EventBus:
 
 
     MARKET_QUEUE_SIZE = 1000
+    LEVEL2_QUEUE_SIZE = 4
 
     COMMAND_QUEUE_SIZE = 200
 
@@ -133,6 +136,7 @@ class EventBus:
         #
 
         self.market_subscribers = []
+        self.level2_subscribers = []
 
         self.command_subscribers = []
 
@@ -202,6 +206,53 @@ class EventBus:
 
 
         return iterator()
+
+    def subscribe_level2(self):
+        """Dedicated bounded stream for presentation-only book snapshots."""
+        queue = self._create_subscription(self.level2_subscribers, self.LEVEL2_QUEUE_SIZE)
+
+        async def iterator():
+            try:
+                while True:
+                    yield await queue.get()
+            finally:
+                self.level2_subscribers.remove(queue)
+
+        return iterator()
+
+    async def publish_level2(self, event: MarketEvent):
+        """Keep the newest book update per symbol and venue for each reader."""
+        for queue in list(self.level2_subscribers):
+            try:
+                queue.put_nowait(event)
+                continue
+            except asyncio.QueueFull:
+                pass
+            payload = event.payload or {}
+            key = (payload.get("symbol"), payload.get("venue"))
+            retained = []
+            replaced = False
+            while True:
+                try:
+                    old = queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+                old_payload = old.payload or {}
+                if not replaced and (old_payload.get("symbol"), old_payload.get("venue")) == key:
+                    retained.append(event)
+                    replaced = True
+                else:
+                    retained.append(old)
+            for item in retained:
+                queue.put_nowait(item)
+            if not replaced:
+                # A single active symbol has at most two venues; discard the
+                # oldest snapshot if a stale symbol transition fills the queue.
+                try:
+                    queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+                queue.put_nowait(event)
 
 
 

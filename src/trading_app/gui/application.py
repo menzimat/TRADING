@@ -43,6 +43,9 @@ from trading_app.gui.momentum_table import (
     MomentumTable,
 )
 from trading_app.gui.charts import ChartWindowManager
+from trading_app.gui.level2 import Level2Window
+from trading_app.gui.level2_custom import Level2Window as MakerLevel2Window
+from trading_app.gui.timesales import TimeSalesWindow
 from trading_app.gui.market_hours import (
     CENTRAL,
     market_status,
@@ -86,6 +89,7 @@ class TradingApplication:
         trade_instruction_factory=None,
         hotkey_manager=None,
         get_quote=None,
+        on_chart_history_request=None,
         on_order=None,
         on_instruction_submit=None,
         on_connect=None,
@@ -102,6 +106,7 @@ class TradingApplication:
         on_simulation_changed=None,
         on_get_quote=None,
         on_realtime_trading_quotes_changed=None,
+        on_level2_symbol_changed=None,
     ):
         self.on_order = on_order
         self.trading_config = trading_config
@@ -127,6 +132,7 @@ class TradingApplication:
         self.on_realtime_trading_quotes_changed = (
             on_realtime_trading_quotes_changed
         )
+        self.on_level2_symbol_changed = on_level2_symbol_changed
 
         self.root = tk.Tk()
         chart_settings = getattr(trading_config, "charts", None)
@@ -134,8 +140,23 @@ class TradingApplication:
             self.root,
             buy_color=getattr(chart_settings, "buy_color", "green"),
             sell_color=getattr(chart_settings, "sell_color", "red"),
+            indicator_settings=getattr(chart_settings, "indicators", {}),
+            request_history=on_chart_history_request,
             get_quote=self.get_quote,
         )
+        self.level2_window = Level2Window(
+            self.root,
+            lambda: self.quote_table.get_symbols() if hasattr(self, "quote_table") else [],
+            lambda symbol: self._level2_symbol_changed(symbol, "standard"),
+            settings=getattr(trading_config, "level2", None),
+        )
+        self.level2_custom_window = MakerLevel2Window(
+            self.root,
+            lambda: self.quote_table.get_symbols() if hasattr(self, "quote_table") else [],
+            lambda symbol: self._level2_symbol_changed(symbol, "maker"),
+            settings=getattr(trading_config, "level2", None),
+        )
+        self.timesales_window = None
         self._market_status_after_id = None
         self._market_close_watch_until = None
 
@@ -446,7 +467,91 @@ class TradingApplication:
 
             on_reload_symbols=
                 self._reload_symbols,
+
+            on_level2=self._open_level2,
+            on_level2_custom=self._open_level2_custom,
+            on_timesales=self._open_timesales,
         )
+
+    def _level2_symbol_changed(self, symbol, source="standard"):
+        peers = {
+            "standard": (self.level2_custom_window, self.timesales_window),
+            "maker": (self.level2_window, self.timesales_window),
+            "timesales": (self.level2_window, self.level2_custom_window),
+        }.get(source, (self.level2_window, self.level2_custom_window,
+                       self.timesales_window))
+        if symbol:
+            for peer in peers:
+                if peer is None:
+                    continue
+                if isinstance(peer, TimeSalesWindow):
+                    if peer.window.winfo_exists():
+                        peer.select_symbol(symbol, notify=False)
+                else:
+                    peer.symbol_var.set(symbol)
+                    peer.books.clear()
+                    peer._draw()
+            if (self.timesales_window is not None
+                    and self.timesales_window.window.winfo_exists()):
+                cached = self.quote_table.row_cache.get(symbol)
+                if cached is not None:
+                    self.timesales_window.apply_quote(symbol, cached)
+        else:
+            candidates = (
+                (self.level2_custom_window, self.timesales_window)
+                if source == "standard" else
+                (self.level2_window, self.timesales_window)
+                if source == "maker" else ()
+            )
+            for peer in candidates:
+                if peer.window is not None and peer.window.winfo_exists():
+                    symbol = (peer.selected_symbol if isinstance(peer, TimeSalesWindow)
+                              else peer.symbol_var.get().strip().upper())
+                    if symbol:
+                        break
+        if self.on_level2_symbol_changed:
+            self.on_level2_symbol_changed(symbol)
+
+    def _open_level2(self):
+        symbol = self.quote_table.get_selected_symbol() or self.get_selected_symbol()
+        if not symbol:
+            symbols = self.quote_table.get_symbols()
+            symbol = symbols[0] if symbols else None
+        self.level2_window.open(symbol)
+
+    def _open_level2_custom(self):
+        symbol = self.quote_table.get_selected_symbol() or self.get_selected_symbol()
+        if not symbol:
+            symbols = self.quote_table.get_symbols()
+            symbol = symbols[0] if symbols else None
+        self.level2_custom_window.open(symbol)
+
+    def _open_timesales(self):
+        if (self.timesales_window is None
+                or not self.timesales_window.window.winfo_exists()):
+            self.timesales_window = TimeSalesWindow(
+                self.root,
+                symbols_provider=lambda: self.quote_table.get_symbols(),
+                on_symbol_changed=lambda symbol: self._level2_symbol_changed(
+                    symbol, "timesales"
+                ),
+            )
+            symbol = self.timesales_window.selected_symbol
+            quote = self.quote_table.row_cache.get(symbol) if symbol else None
+            if quote is not None:
+                self.timesales_window.apply_quote(symbol, quote)
+        else:
+            self.timesales_window.window.deiconify()
+            self.timesales_window.window.lift()
+            self.timesales_window.refresh_symbols()
+
+    def apply_level2_updates(self, updates):
+        self.level2_window.apply_updates(updates)
+        self.level2_custom_window.apply_updates(updates)
+
+    def set_level2_connection(self, state):
+        self.level2_window.set_connection(state)
+        self.level2_custom_window.set_connection(state)
 
 
     # -------------------------------------------------------------
@@ -742,6 +847,9 @@ class TradingApplication:
                 quote
             )
         self.chart_manager.update_quote(symbol, quote)
+        if (self.timesales_window is not None
+                and self.timesales_window.window.winfo_exists()):
+            self.timesales_window.apply_quote(symbol, quote)
         if symbol.upper() not in self.chart_manager._symbols:
             self._sync_chart_symbols()
 
@@ -794,6 +902,19 @@ class TradingApplication:
 
     def _sync_chart_symbols(self):
         self.chart_manager.set_symbols(self.quote_table.get_symbols())
+        self.level2_window.refresh_symbols()
+        self.level2_custom_window.refresh_symbols()
+        if (self.timesales_window is not None
+                and self.timesales_window.window.winfo_exists()):
+            self.timesales_window.refresh_symbols()
+
+    def apply_chart_history(self, symbol, session_day, payload=None, error=None):
+        self.chart_manager.apply_symbol_history(
+            symbol,
+            session_day,
+            payload,
+            error,
+        )
 
     @staticmethod
     def _has_complete_quote(quote):
@@ -877,6 +998,13 @@ class TradingApplication:
     def shutdown(self):
 
         self.chart_manager.shutdown()
+        if self.level2_window.window is not None:
+            self.level2_window.close()
+        if self.level2_custom_window.window is not None:
+            self.level2_custom_window.close()
+        if (self.timesales_window is not None
+                and self.timesales_window.window.winfo_exists()):
+            self.timesales_window.close()
 
         if self._market_status_after_id is not None:
             try:

@@ -175,6 +175,17 @@ class TemplateDefinition:
 class ChartSettings:
     buy_color: str = "green"
     sell_color: str = "red"
+    indicators: dict = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Level2Settings:
+    levels_per_side: int = 20
+    elevated_multiple: float = 1.5
+    significant_multiple: float = 2.0
+    exceptional_multiple: float = 3.0
+    imbalance_samples: int = 12
+    level2_tier_colors: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -186,6 +197,7 @@ class TradingConfig:
     templates: dict[str, TemplateDefinition]
     sounds: TradeSoundSettings
     charts: ChartSettings = field(default_factory=ChartSettings)
+    level2: Level2Settings = field(default_factory=Level2Settings)
 
     def get_hotkey(self, key: str) -> dict | None:
         return self.config["hotkeys"].get(key)
@@ -486,6 +498,17 @@ class TradingConfig:
                 sell_color=str(
                     cfg.get("charts", {}).get("candle_colors", {}).get("sell", "red")
                 ),
+                indicators=deepcopy(
+                    cfg.get("charts", {}).get("indicators", {})
+                ),
+            ),
+            level2=Level2Settings(
+                levels_per_side=max(1, int(cfg.get("level2", {}).get("levels_per_side", 20))),
+                elevated_multiple=max(1.0, float(cfg.get("level2", {}).get("elevated_multiple", 1.5))),
+                significant_multiple=max(1.0, float(cfg.get("level2", {}).get("significant_multiple", 2.0))),
+                exceptional_multiple=max(1.0, float(cfg.get("level2", {}).get("exceptional_multiple", 3.0))),
+                imbalance_samples=max(2, int(cfg.get("level2", {}).get("imbalance_samples", 12))),
+                level2_tier_colors=tuple(cfg.get("level2_tier_colors", ())),
             ),
         )
     
