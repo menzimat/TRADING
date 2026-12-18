@@ -72,7 +72,10 @@ def _valid_palette(value):
     if not isinstance(value, (list, tuple)) or not value:
         return None
     colors = [str(item).strip() for item in value]
-    if not all(color.startswith("#") and len(color) in (4, 7, 9) for color in colors):
+    # Tk accepts the short and full RGB forms used by this palette.  An
+    # arbitrary 9-character value may pass a superficial check but fail in
+    # Treeview.tag_configure at window creation time.
+    if not all(color.startswith("#") and len(color) in (4, 7) for color in colors):
         return None
     return tuple(colors)
 

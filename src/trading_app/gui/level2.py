@@ -179,13 +179,26 @@ class Level2Window:
         imbalance = (bid_total - ask_total) / denom if denom else 0.0
         spread = best_ask - best_bid if best_ask is not None and best_bid is not None else None
         spread_text = f"${spread:.4f}" if spread is not None else "—"
-        visible = list(dict.fromkeys(visible_bids + visible_asks))
+        # Keep each side's best price on the first row so best bid and best
+        # ask can be compared directly in their own price columns.
+        row_count = max(len(visible_bids), len(visible_asks))
+        visible = [
+            (visible_bids[index] if index < len(visible_bids) else None,
+             visible_asks[index] if index < len(visible_asks) else None)
+            for index in range(row_count)
+        ]
         self._row_prices = visible
         row_h, header_h = 27, 26
-        x_price = width // 2
-        left_edge, right_edge = 80, width - 80
-        max_bid = max((combined[p]["bid"] for p in visible), default=1) or 1
-        max_ask = max((combined[p]["ask"] for p in visible), default=1) or 1
+        x_bid_size = width * 0.16
+        x_bid_price = width * 0.41
+        x_ask_price = width * 0.59
+        x_ask_size = width * 0.84
+        bid_bar_left = x_bid_size + 60
+        bid_bar_right = x_bid_price - 38
+        ask_bar_left = x_ask_price + 38
+        ask_bar_right = x_ask_size - 60
+        max_bid = max((combined[p]["bid"] for p in visible_bids), default=1) or 1
+        max_ask = max((combined[p]["ask"] for p in visible_asks), default=1) or 1
         prior_bid, prior_ask = self._previous_best
         changed_best = (best_bid != prior_bid or best_ask != prior_ask)
         self._previous_best = (best_bid, best_ask)
@@ -204,9 +217,10 @@ class Level2Window:
             f"Largest ask {('$%.4f' % largest_ask) if largest_ask is not None else '—'} "
             f"NYSE/NASDAQ book time {book_time}"
         )
-        canvas.create_text(left_edge, 14, text="BID SHARES (#)", fill=DARK["fg_muted"], anchor="w")
-        canvas.create_text(x_price, 14, text="PRICE", fill=DARK["fg_muted"], anchor="center")
-        canvas.create_text(right_edge, 14, text="ASK SHARES (#)", fill=DARK["fg_muted"], anchor="e")
+        canvas.create_text(x_bid_size, 14, text="BID SHARES (#)", fill=DARK["fg_muted"], anchor="center")
+        canvas.create_text(x_bid_price, 14, text="BID PRICE", fill=DARK["fg_muted"], anchor="center")
+        canvas.create_text(x_ask_price, 14, text="ASK PRICE", fill=DARK["fg_muted"], anchor="center")
+        canvas.create_text(x_ask_size, 14, text="ASK SHARES (#)", fill=DARK["fg_muted"], anchor="center")
 
         def neighborhood_median(side_prices, price, side):
             try:
@@ -218,50 +232,61 @@ class Level2Window:
             values = sorted(combined[p][side] for p in neighbors)
             return values[len(values) // 2] if values else 0
 
-        for index, price in enumerate(visible):
+        for index, (bid_price, ask_price) in enumerate(visible):
             y = header_h + index * row_h
-            level = combined[price]
-            if price == best_bid or price == best_ask:
+            bid_level = combined[bid_price] if bid_price is not None else None
+            ask_level = combined[ask_price] if ask_price is not None else None
+            if index == 0 and (bid_level is not None or ask_level is not None):
                 canvas.create_rectangle(0, y, width, y + row_h,
                                         fill=DARK["surface2"], outline="")
-            if changed_best and (price == best_bid or price == best_ask):
+            if changed_best and index == 0:
                 canvas.create_rectangle(1, y + 1, width - 1, y + row_h - 1,
                                         outline="#e3c64b", width=2)
-            bid_width = (x_price - left_edge - 95) * level["bid"] / max_bid
-            ask_width = (right_edge - x_price - 95) * level["ask"] / max_ask
-            bid_median = neighborhood_median(visible_bids, price, "bid")
-            ask_median = neighborhood_median(visible_asks, price, "ask")
-            bid_ratio = level["bid"] / bid_median if bid_median > 0 else 0
-            ask_ratio = level["ask"] / ask_median if ask_median > 0 else 0
+            bid_volume = bid_level["bid"] if bid_level else 0
+            ask_volume = ask_level["ask"] if ask_level else 0
+            bid_width = max(0, bid_bar_right - bid_bar_left) * bid_volume / max_bid
+            ask_width = max(0, ask_bar_right - ask_bar_left) * ask_volume / max_ask
+            bid_median = neighborhood_median(visible_bids, bid_price, "bid") if bid_price is not None else 0
+            ask_median = neighborhood_median(visible_asks, ask_price, "ask") if ask_price is not None else 0
+            bid_ratio = bid_volume / bid_median if bid_median > 0 else 0
+            ask_ratio = ask_volume / ask_median if ask_median > 0 else 0
             if bid_width > 0:
-                canvas.create_rectangle(x_price - 90 - bid_width, y + 5,
-                                        x_price - 90, y + row_h - 5,
+                canvas.create_rectangle(bid_bar_right - bid_width, y + 5,
+                                        bid_bar_right, y + row_h - 5,
                                         fill=("#a8df76" if bid_ratio >= self.exceptional_multiple
                                               else "#4eaf78" if bid_ratio >= self.significant_multiple
                                               else "#32825f" if bid_ratio >= self.elevated_multiple
                                               else "#237a55"), outline="")
             if ask_width > 0:
-                canvas.create_rectangle(x_price + 90, y + 5,
-                                        x_price + 90 + ask_width, y + row_h - 5,
+                canvas.create_rectangle(ask_bar_left, y + 5,
+                                        ask_bar_left + ask_width, y + row_h - 5,
                                         fill=("#ff9d80" if ask_ratio >= self.exceptional_multiple
                                               else "#e46a62" if ask_ratio >= self.significant_multiple
                                               else "#b64d50" if ask_ratio >= self.elevated_multiple
                                               else "#9b3d43"), outline="")
-            canvas.create_text(x_price - 96, y + row_h / 2,
-                               text=f"{level['bid']:,.0f} ({level['bid_quotes']})",
-                               fill="#66d19e", anchor="e")
-            canvas.create_text(x_price, y + row_h / 2,
-                               text=f"${price:.4f}", fill=DARK["fg"], anchor="center")
-            canvas.create_text(x_price + 96, y + row_h / 2,
-                               text=f"{level['ask']:,.0f} ({level['ask_quotes']})",
-                               fill="#ff7777", anchor="w")
+            canvas.create_text(x_bid_size, y + row_h / 2,
+                               text=(f"{bid_level['bid']:,.0f} ({bid_level['bid_quotes']})" if bid_level else ""),
+                               fill="#66d19e", anchor="center")
+            canvas.create_text(x_bid_price, y + row_h / 2,
+                               text=f"${bid_price:.4f}" if bid_price is not None else "—",
+                               fill=DARK["fg"], anchor="center")
+            canvas.create_text(x_ask_price, y + row_h / 2,
+                               text=f"${ask_price:.4f}" if ask_price is not None else "—",
+                               fill=DARK["fg"], anchor="center")
+            canvas.create_text(x_ask_size, y + row_h / 2,
+                               text=(f"{ask_level['ask']:,.0f} ({ask_level['ask_quotes']})" if ask_level else ""),
+                               fill="#ff7777", anchor="center")
         canvas.configure(scrollregion=(0, 0, width, header_h + len(visible) * row_h))
 
     def _select_row(self, event):
         index = int((self.canvas.canvasy(event.y) - 26) // 27)
         if not 0 <= index < len(self._row_prices):
             return
-        price = self._row_prices[index]
+        bid_price, ask_price = self._row_prices[index]
+        price = bid_price if event.x < self.canvas.winfo_width() / 2 else ask_price
+        price = price if price is not None else (ask_price if bid_price is None else bid_price)
+        if price is None:
+            return
         item = self._combined().get(price, {})
         self._clear_detail()
         contributions = item.get("details", [])

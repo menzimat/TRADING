@@ -185,6 +185,7 @@ class Level2Settings:
     significant_multiple: float = 2.0
     exceptional_multiple: float = 3.0
     imbalance_samples: int = 12
+    level2_tier_colors: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -507,6 +508,7 @@ class TradingConfig:
                 significant_multiple=max(1.0, float(cfg.get("level2", {}).get("significant_multiple", 2.0))),
                 exceptional_multiple=max(1.0, float(cfg.get("level2", {}).get("exceptional_multiple", 3.0))),
                 imbalance_samples=max(2, int(cfg.get("level2", {}).get("imbalance_samples", 12))),
+                level2_tier_colors=tuple(cfg.get("level2_tier_colors", ())),
             ),
         )
     

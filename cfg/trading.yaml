@@ -282,6 +282,15 @@ level2:
   exceptional_multiple: 3.0
   imbalance_samples: 12
 
+level2_tier_colors:
+  - "#008000"  # green
+  - "#FF0000"  # red
+  - "#FFFF00"  # yellow
+  - "#ADD8E6"  # lightblue
+  - "#808080"  # gray
+  - "#FFA500"  # orange
+  - "#FFC0CB"  # pink
+  - "#D8BFD8"  # lightpurple (thistle)
 
 # ------------------------------------------------------------
 # Reusable order templates

@@ -56,6 +56,12 @@ class QuoteState:
 
     volume: int | None = None
 
+    last_size: int | None = None
+
+    trade_time: int | float | str | None = None
+
+    last_exchange: str | None = None
+
 @dataclass
 class AccountState:
     """
@@ -238,6 +244,11 @@ class StateEngine:
             current.volume = quote["volume"]
             changed = True
 
+        for key in ("last_size", "trade_time", "last_exchange"):
+            if key in quote and quote[key] is not None and quote[key] != getattr(current, key):
+                setattr(current, key, quote[key])
+                changed = True
+
 
         #
         # Determine whether last price changed.
@@ -254,6 +265,9 @@ class StateEngine:
                         "ask": current.ask,
                         "last": current.last,
                         "volume": current.volume,
+                        "last_size": current.last_size,
+                        "trade_time": current.trade_time,
+                        "last_exchange": current.last_exchange,
                         "timestamp": time.time(),
                     },
                 )

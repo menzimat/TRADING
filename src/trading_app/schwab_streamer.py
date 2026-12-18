@@ -1443,12 +1443,17 @@ class SchwabStreamer:
                 "BID_PRICE": "bid",
                 "ASK_PRICE": "ask",
                 "LAST_PRICE": "last",
+                "LAST_SIZE": "last_size",
+                "TRADE_TIME_MILLIS": "trade_time",
                 "TOTAL_VOLUME": "volume",
             }
 
             for schwab_name, internal_name in field_map.items():
                 if schwab_name in message:
                     quote[internal_name] = message[schwab_name]
+            exchange = message.get("LAST_MIC_ID") or message.get("LAST_ID")
+            if exchange not in (None, ""):
+                quote["last_exchange"] = exchange
             return quote
         except Exception:
             logger.exception(
