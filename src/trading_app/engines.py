@@ -193,6 +193,7 @@ class Engine:
             hotkey_manager= self.hotkey_manager,
 
             get_quote=self.state_engine.get_quote,
+            on_chart_history_request=self.runtime.request_chart_history,
 
             on_order= self.runtime.submit_order,
 
@@ -217,6 +218,8 @@ class Engine:
             on_account_changed= self.runtime.set_selected_account,
 
             on_ensure_symbol= self.runtime.ensure_symbol,
+
+            on_level2_symbol_changed=self.runtime.set_level2_symbol,
 
             on_flatten_position= self.runtime.flatten_position,
 

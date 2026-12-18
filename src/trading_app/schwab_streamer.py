@@ -80,6 +80,11 @@ class SchwabStreamer:
         self._subscribed_symbols = set()
         self._subscription_lock = asyncio.Lock()
         self._subscriptions_ready = False
+        self._level2_symbol = None
+        self._level2_subscribed_symbol = None
+        self._level2_lock = asyncio.Lock()
+        self._level2_nyse_initialized = False
+        self._level2_nasdaq_initialized = False
 
         # Scanner file symbols that are already in the main watchlist are
         # deliberately omitted.  The two lists share one quote subscription
@@ -609,6 +614,8 @@ class SchwabStreamer:
 
         self.stream_client.add_level_one_equity_handler(self.handle_quote)
         self.stream_client.add_account_activity_handler(self.handle_account_activity)
+        self.stream_client.add_nyse_book_handler(self.handle_nyse_book)
+        self.stream_client.add_nasdaq_book_handler(self.handle_nasdaq_book)
 
         try:
             await self.stream_client.login()
@@ -617,6 +624,9 @@ class SchwabStreamer:
             raise
         
         await self.stream_client.account_activity_sub()
+
+        self._level2_nyse_initialized = False
+        self._level2_nasdaq_initialized = False
 
         self._connected = True
 
@@ -630,6 +640,10 @@ class SchwabStreamer:
 
         if subscription_symbols:
             await self._subscribe_symbols(subscription_symbols)
+
+        if self._level2_symbol:
+            await self._subscribe_level2(self._level2_symbol)
+            self._level2_subscribed_symbol = self._level2_symbol
 
         self._subscriptions_ready = True
 
@@ -681,6 +695,100 @@ class SchwabStreamer:
                     payload=quote,
                 )
             )
+
+    async def handle_nyse_book(self, message):
+        await self._publish_book(message, "NYSE")
+
+    async def handle_nasdaq_book(self, message):
+        await self._publish_book(message, "NASDAQ")
+
+    async def _publish_book(self, message, venue):
+        """Normalize a book snapshot and publish on the isolated L2 channel."""
+        content = message.get("content", []) if isinstance(message, dict) else []
+        for record in content:
+            if not isinstance(record, dict):
+                continue
+            symbol = str(record.get("key") or record.get("SYMBOL") or "").upper()
+            if not symbol or symbol != self._level2_symbol:
+                continue
+            book = {"symbol": symbol, "venue": venue,
+                    "book_time": record.get("BOOK_TIME"),
+                    "bids": [], "asks": []}
+            for field, target, price_field, volume_field, count_field, exch_field in (
+                ("BIDS", "bids", "BID_PRICE", "TOTAL_VOLUME", "NUM_BIDS", "BIDS"),
+                ("ASKS", "asks", "ASK_PRICE", "TOTAL_VOLUME", "NUM_ASKS", "ASKS"),
+            ):
+                for level in record.get(field, []) or []:
+                    if not isinstance(level, dict):
+                        continue
+                    try:
+                        price = float(level.get(price_field))
+                        volume = float(level.get(volume_field, 0) or 0)
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                    if not math.isfinite(price) or not math.isfinite(volume):
+                        continue
+                    exchanges = []
+                    for exchange in level.get(exch_field, []) or []:
+                        if not isinstance(exchange, dict):
+                            continue
+                        try:
+                            exchange_volume = float(exchange.get("BID_VOLUME" if target == "bids" else "ASK_VOLUME", 0) or 0)
+                        except (TypeError, ValueError, OverflowError):
+                            continue
+                        exchanges.append({
+                            "exchange": exchange.get("EXCHANGE"),
+                            "volume": exchange_volume,
+                            "sequence": exchange.get("SEQUENCE"),
+                        })
+                    try:
+                        quote_count = int(level.get(count_field, 0) or 0)
+                    except (TypeError, ValueError, OverflowError):
+                        quote_count = 0
+                    book[target].append({"price": price, "volume": volume,
+                                         "quote_count": quote_count,
+                                         "exchanges": exchanges})
+            await self.bus.publish_level2(MarketEvent(EventType.LEVEL2, book))
+
+    def set_level2_target(self, symbol):
+        """Set the selected L2 symbol; safe to call from the Tk thread."""
+        self._level2_symbol = str(symbol).strip().upper() if symbol else None
+
+    async def update_level2_symbol(self, symbol):
+        """Move the two book subscriptions to a new symbol, serially."""
+        symbol = str(symbol).strip().upper() if symbol else None
+        async with self._level2_lock:
+            old = self._level2_subscribed_symbol
+            self._level2_symbol = symbol
+            if not self._connected or self.stream_client is None:
+                return
+            if old:
+                for venue, initialized, unsubs in (
+                    ("NYSE", self._level2_nyse_initialized, self.stream_client.nyse_book_unsubs),
+                    ("NASDAQ", self._level2_nasdaq_initialized, self.stream_client.nasdaq_book_unsubs),
+                ):
+                    if initialized:
+                        try:
+                            await unsubs([old])
+                        except Exception:
+                            logger.exception("Unable to unsubscribe %s Level 2 for %s", venue, old)
+            if symbol:
+                await self._subscribe_level2(symbol)
+            self._level2_subscribed_symbol = symbol
+
+    async def _subscribe_level2(self, symbol):
+        for venue, initialized, subs, add in (
+            ("NYSE", self._level2_nyse_initialized, self.stream_client.nyse_book_subs, self.stream_client.nyse_book_add),
+            ("NASDAQ", self._level2_nasdaq_initialized, self.stream_client.nasdaq_book_subs, self.stream_client.nasdaq_book_add),
+        ):
+            try:
+                await (add([symbol]) if initialized else subs([symbol]))
+                if venue == "NYSE":
+                    self._level2_nyse_initialized = True
+                else:
+                    self._level2_nasdaq_initialized = True
+            except Exception:
+                logger.exception("Unable to subscribe %s Level 2 for %s", venue, symbol)
 
     async def handle_account_activity(self, message):
         """
@@ -1335,12 +1443,17 @@ class SchwabStreamer:
                 "BID_PRICE": "bid",
                 "ASK_PRICE": "ask",
                 "LAST_PRICE": "last",
+                "LAST_SIZE": "last_size",
+                "TRADE_TIME_MILLIS": "trade_time",
                 "TOTAL_VOLUME": "volume",
             }
 
             for schwab_name, internal_name in field_map.items():
                 if schwab_name in message:
                     quote[internal_name] = message[schwab_name]
+            exchange = message.get("LAST_MIC_ID") or message.get("LAST_ID")
+            if exchange not in (None, ""):
+                quote["last_exchange"] = exchange
             return quote
         except Exception:
             logger.exception(
@@ -1384,6 +1497,7 @@ class SchwabStreamer:
         self.stream_client = None
         self._subscriptions_ready = False
         self._subscribed_symbols.clear()
+        self._level2_subscribed_symbol = None
 
 
     def stop(self):

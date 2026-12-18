@@ -48,6 +48,9 @@ class ApplicationMenus:
         on_about: Optional[Callable] = None,
         on_refresh: Optional[Callable] = None,
         on_reload_symbols: Optional[Callable] = None,
+        on_level2: Optional[Callable] = None,
+        on_level2_custom: Optional[Callable] = None,
+        on_timesales: Optional[Callable] = None,
     ):
 
         self.root = root
@@ -63,6 +66,9 @@ class ApplicationMenus:
         self.on_about = on_about
         self.on_refresh = on_refresh
         self.on_reload_symbols = on_reload_symbols
+        self.on_level2 = on_level2
+        self.on_level2_custom = on_level2_custom
+        self.on_timesales = on_timesales
 
 
         self.menu = tk.Menu( root )
@@ -174,6 +180,21 @@ class ApplicationMenus:
             command=self._refresh,
         )
 
+        menu.add_command(
+            label="Level 2 Book",
+            command=self._level2,
+        )
+
+        menu.add_command(
+            label="Level 2 Maker Depth",
+            command=self._level2_custom,
+        )
+
+        menu.add_command(
+            label="Time & Sales",
+            command=self._timesales,
+        )
+
 
         self.menu.add_cascade(
             label="View",
@@ -220,6 +241,18 @@ class ApplicationMenus:
 
         if self.on_reload_symbols:
             self.on_reload_symbols()
+
+    def _level2(self):
+        if self.on_level2:
+            self.on_level2()
+
+    def _level2_custom(self):
+        if self.on_level2_custom:
+            self.on_level2_custom()
+
+    def _timesales(self):
+        if self.on_timesales:
+            self.on_timesales()
 
 
     def _exit(self):
